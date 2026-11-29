@@ -50,7 +50,4 @@ npm install
 npm start          # تشغيل
 npm run dist       # بناء exe في فولدر dist
 ```
-أي push لتاج زي `v1.0.0` بيشغّل GitHub Actions، فيبني الـ exe على Windows ويرفعه على Releases.
-```bash
-git tag v1.0.0 && git push origin v1.0.0
-```
+أي push على `main` بيشغّل GitHub Actions، فيبني الـ exe على Windows وينشره في Release باسم الإصدار اللي في `package.json`. ولما تعوز إصدار جديد، زوّد `version`.
