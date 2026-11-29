@@ -33,6 +33,17 @@ const store = {
   }
 };
 
+const DEFAULTS = {
+  doneMode: 'stay',      // 'stay' = struck through until the day ends, 'move' = goes down right away
+  logOpenDays: 7,        // how many past days stay expanded in the log
+  showDate: 'hover',     // 'hover' | 'always' | 'never'
+  theme: 'system',       // 'system' | 'light' | 'dark'
+  fontSize: 15,
+  reminders: true,
+  sound: true,
+  closeToTray: true,     // desktop only: closing the window keeps reminders running
+  openAtLogin: false     // desktop only
+};
 let S = null;      // whole state
 let note = null;   // active note
 let curDay = todayISO();
@@ -104,11 +115,33 @@ function fmtMin(min) {
   if (min < 60) return Math.round(min) + 'm';
   const h = Math.round(min / 6) / 10; return h + 'h';
 }
-function extractEst(l) {
+function extractEst0(l) {
   const m = l.text.match(EST_RE);
   if (!m) return false;
   l.est = m[1].replace(/\s+/g, ''); l.text = l.text.slice(0, m.index).replace(/\s+$/, '');
   return true;
+}
+
+/* reminders: "@14:00", "@2:30pm", "@9 ص" at the end of a line */
+const REM_RE = /\s@\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm|ص|م)?\s*$/i;
+function extractRem(l) {
+  const m = l.text.match(REM_RE); if (!m) return false;
+  let h = +m[1]; const mi = +(m[2] || 0); const ap = (m[3] || '').toLowerCase();
+  if ((ap === 'pm' || ap === 'م') && h < 12) h += 12;
+  if ((ap === 'am' || ap === 'ص') && h === 12) h = 0;
+  if (h > 23 || mi > 59) return false;
+  const d = new Date(); d.setHours(h, mi, 0, 0);
+  if (d.getTime() < Date.now() - 60000) d.setDate(d.getDate() + 1);
+  l.remind = `${isoOf(d)}T${pad(h)}:${pad(mi)}`; delete l.reminded;
+  l.text = l.text.slice(0, m.index).replace(/\s+$/, '');
+  return true;
+}
+function extractEst(l) { let any = false, hit = true; while (hit) { hit = extractEst0(l) || extractRem(l); any = any || hit; } return any; }
+function fmtRem(v) {
+  const d = new Date(v); const t = d.toLocaleTimeString(LOC, { hour: 'numeric', minute: '2-digit' });
+  const day = isoOf(d); if (day === curDay) return t;
+  const tm = new Date(); tm.setDate(tm.getDate() + 1); if (day === isoOf(tm)) return 'بكره ' + t;
+  return fmtShort(day) + ' ' + t;
 }
 
 /* ---------------- rendering ---------------- */
@@ -137,6 +170,8 @@ function rowEl(l, i, kids, totals, inDone) {
   } else {
     if (l.est) { const e = el('span', 'est', l.est); e.title = 'الوقت المتوقع — اضغط للتعديل'; m.append(e); }
     else { const e = el('span', 'est-add', '⏱'); e.title = 'حط وقت متوقع (أو اكتب ~2h آخر السطر)'; m.append(e); }
+    if (l.remind) { const rb = el('span', 'rem' + (l.reminded && !l.doneAt ? ' fired' : ''), '🔔 ' + fmtRem(l.remind)); rb.title = 'تذكير — اضغط للتعديل'; m.append(rb); }
+    else if (S.settings.reminders && !l.doneAt) { const rb = el('span', 'rem-add', '🔔'); rb.title = 'فكّرني في معاد (أو اكتب @14:00 آخر السطر)'; m.append(rb); }
     const d = el('span', 'date', fmtShort(l.created || todayISO())); d.title = 'تاريخ الطلب — اضغط للتعديل'; m.append(d);
   }
   r.append(m);
@@ -181,8 +216,8 @@ function renderDone() {
   const frag = document.createDocumentFragment();
   for (const day of days) {
     const det = el('details', 'day' + (day === curDay ? ' today' : '')); det.dataset.day = day;
-    if (day === curDay || openDays.has(day) || days.indexOf(day) < 7) det.open = true;
-    const sum = el('summary', null, fmtLong(day));
+    if (day === curDay || openDays.has(day) || days.indexOf(day) < S.settings.logOpenDays) det.open = true;
+    const sum = el('summary', null, (day === curDay ? 'النهارده · ' : '') + fmtLong(day));
     sum.append(el('span', 'cnt', `(${byDay[day].length})`));
     det.append(sum);
     for (const e of byDay[day].sort((a, b) => a.at - b.at)) {
@@ -314,26 +349,35 @@ function deleteLine(i, focusPrev = true) {
 function toggleDone(id) {
   const i = idx(id); if (i < 0) return; const l = L()[i]; if (l.level === 0) return;
   pushHist(); commitText(id);
-  if (l.doneAt) { delete l.doneAt; delete l.doneTs; }
-  else { l.doneAt = curDay; l.doneTs = Date.now(); }
+  if (l.doneAt) { delete l.doneAt; delete l.doneTs; render(); scheduleSave(); focusLine(id); return; }
+  l.doneAt = curDay; l.doneTs = Date.now();
+  if (S.settings.doneMode === 'move') {
+    const next = neighborRow(id, 1) || neighborRow(id, -1);
+    archiveAt(note, i);
+    render(); scheduleSave(); if (next && lineById(next)) focusLine(next);
+    return;
+  }
   render(); scheduleSave(); focusLine(id);
 }
 
 /* At the start of a new day, lines checked on earlier days leave the list and go
    under that day's heading in the log. Unchecked lines stay where they are. */
+function archiveAt(n, i) {
+  const A = n.lines; const l = A[i];
+  let e = i + 1; while (e < A.length && A[e].level > l.level) e++;
+  let sec = null, parent = null;
+  for (let k = i - 1; k >= 0; k--) { if (!parent && A[k].level < l.level && A[k].level > 0) parent = A[k]; if (A[k].level === 0) { sec = A[k]; break; } }
+  const base = l.level;
+  const blk = A.splice(i, e - i).map(b => { const c = { ...b, level: b.level - base }; delete c.collapsed; delete c.doneAt; delete c.doneTs; return c; });
+  n.done.push({ id: uid(), date: l.doneAt, at: l.doneTs || 0, secId: sec?.id || null, secText: sec?.text || '', parentText: parent?.text || '', lines: blk });
+  if (!A.length) A.push(newLine());
+}
 function archiveFinished(n) {
   const A = n.lines; let moved = false;
   for (let i = 0; i < A.length;) {
     const l = A[i];
-    if (l.level > 0 && l.doneAt && l.doneAt < curDay) {
-      let e = i + 1; while (e < A.length && A[e].level > l.level) e++;
-      let sec = null, parent = null;
-      for (let k = i - 1; k >= 0; k--) { if (!parent && A[k].level < l.level && A[k].level > 0) parent = A[k]; if (A[k].level === 0) { sec = A[k]; break; } }
-      const base = l.level;
-      const blk = A.splice(i, e - i).map(b => { const c = { ...b, level: b.level - base }; delete c.collapsed; delete c.doneAt; delete c.doneTs; return c; });
-      n.done.push({ id: uid(), date: l.doneAt, at: l.doneTs || 0, secId: sec?.id || null, secText: sec?.text || '', parentText: parent?.text || '', lines: blk });
-      moved = true;
-    } else i++;
+    if (l.level > 0 && l.doneAt && (l.doneAt < curDay || S.settings.doneMode === 'move')) { archiveAt(n, i); moved = true; }
+    else i++;
   }
   if (!A.length) A.push(newLine());
   return moved;
@@ -451,6 +495,7 @@ doc.addEventListener('click', e => {
   if (e.target.closest('.box')) { toggleDone(id); return; }
   if (e.target.closest('.date')) { openDatePicker(id, e.target.closest('.date')); return; }
   if (e.target.closest('.est, .est-add')) { editEst(id, e.target.closest('.est, .est-add')); return; }
+  if (e.target.closest('.rem, .rem-add')) { openRemPicker(id, e.target.closest('.rem, .rem-add')); return; }
   if (!e.target.closest('.text')) focusLine(id);
 });
 
@@ -741,6 +786,7 @@ $('#menu').addEventListener('click', async e => {
   if (act === 'import-json') $('#fileInput').click();
   if (act === 'open-data' && isElectron) window.api.openDataFolder();
   if (act === 'shortcuts') showShortcuts();
+  if (act === 'settings') openSettings();
   if (act === 'delete-note') {
     if (!(await modal('مسح النوت', el('p', null, `متأكد إنك عايز تمسح "${note.title}"؟ (فيه نسخ احتياطية يومية في فولدر البيانات)`), 'امسح'))) return;
     S.notes = S.notes.filter(n => n.id !== note.id); if (!S.notes.length) S.notes.push(newNote());
@@ -774,6 +820,105 @@ function toast(msg) {
   t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 1800);
 }
 
+/* ---------------- reminders ---------------- */
+const rp = el('input'); rp.type = 'datetime-local'; rp.id = 'remPicker'; rp.tabIndex = -1; document.body.append(rp);
+let remFor = null;
+function openRemPicker(id, anchor) {
+  remFor = id; const l = lineById(id);
+  if (l.remind) rp.value = l.remind;
+  else { const d = new Date(Date.now() + 3600e3); d.setMinutes(0, 0, 0); rp.value = `${isoOf(d)}T${pad(d.getHours())}:00`; }
+  const r = anchor.getBoundingClientRect(); rp.style.left = r.left + 'px'; rp.style.top = r.bottom + 'px';
+  if (Notification && Notification.permission === 'default') Notification.requestPermission();
+  try { rp.showPicker(); } catch { rp.focus(); }
+}
+rp.addEventListener('change', () => {
+  const l = remFor && lineById(remFor); if (!l) return;
+  pushHist();
+  if (rp.value) { l.remind = rp.value; delete l.reminded; } else { delete l.remind; delete l.reminded; }
+  refreshRow(l.id); scheduleSave();
+});
+doc.addEventListener('contextmenu', e => {
+  const rb = e.target.closest('.rem'); if (!rb) return; e.preventDefault();
+  const l = lineById(rb.closest('.row').dataset.id); pushHist(); delete l.remind; delete l.reminded; refreshRow(l.id); scheduleSave(); toast('اتشال التذكير');
+});
+function beep() {
+  try {
+    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    [0, 0.22, 0.44].forEach((t, k) => {
+      const o = ac.createOscillator(), g = ac.createGain(); o.type = 'sine'; o.frequency.value = k === 2 ? 1046 : 880;
+      g.gain.setValueAtTime(0.0001, ac.currentTime + t); g.gain.exponentialRampToValueAtTime(0.25, ac.currentTime + t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + t + 0.2); o.connect(g); g.connect(ac.destination); o.start(ac.currentTime + t); o.stop(ac.currentTime + t + 0.22);
+    });
+    setTimeout(() => ac.close(), 1200);
+  } catch { /* no audio */ }
+}
+function fireReminder(n, l, late) {
+  l.reminded = true;
+  const title = (late ? 'فاتك تذكير · ' : 'تذكير · ') + (n.title || 'تاسكاية');
+  if (S.settings.sound) beep();
+  try {
+    if (window.Notification && Notification.permission === 'granted') {
+      const no = new Notification(title, { body: l.text || '(سطر فاضي)', requireInteraction: true, tag: l.id });
+      no.onclick = () => { if (isElectron) window.api.focus(); else window.focus(); if (note.id !== n.id) openNote(n.id); focusLine(l.id); no.close(); };
+    } else toast('🔔 ' + l.text);
+  } catch { toast('🔔 ' + l.text); }
+  if (isElectron) window.api.flash();
+}
+function checkReminders(boot) {
+  if (!S.settings.reminders) return;
+  const now = Date.now(); let fired = false;
+  for (const n of S.notes) for (const l of n.lines) {
+    if (!l.remind || l.reminded || l.doneAt) continue;
+    const t = new Date(l.remind).getTime();
+    if (t <= now) { fireReminder(n, l, boot && now - t > 120000); fired = true; }
+  }
+  if (fired) { render(); scheduleSave(); }
+}
+setInterval(() => checkReminders(false), 10000);
+
+/* ---------------- settings ---------------- */
+function applySettings() {
+  const st = S.settings;
+  document.documentElement.dataset.theme = st.theme;
+  document.documentElement.style.setProperty('--fs', st.fontSize + 'px');
+  document.body.dataset.date = st.showDate;
+  if (isElectron) window.api.setPrefs({ closeToTray: st.closeToTray && st.reminders, openAtLogin: st.openAtLogin });
+}
+function openSettings() {
+  const st = S.settings; const f = el('div', 'settings');
+  const row = (label, ctrl, hint) => { const r = el('label', 'set-row'); const t = el('div'); t.append(el('div', 'set-l', label)); if (hint) t.append(el('div', 'set-h', hint)); r.append(t, ctrl); f.append(r); };
+  const sel = (key, opts) => { const x = el('select'); for (const [v, t] of opts) { const o = el('option', null, t); o.value = v; x.append(o); } x.value = String(st[key]); x.dataset.key = key; return x; };
+  const chk = key => { const x = el('input'); x.type = 'checkbox'; x.checked = !!st[key]; x.dataset.key = key; return x; };
+  f.append(el('h4', null, 'المهام'));
+  row('لما أعلّم على مهمة إنها خلصت', sel('doneMode', [['stay', 'تفضل متشطبة مكانها لآخر اليوم'], ['move', 'تنزل تحت على طول']]));
+  row('تاريخ الطلب جنب السطر', sel('showDate', [['hover', 'يبان لما أقف عليه بالماوس'], ['always', 'ظاهر على طول'], ['never', 'مخفي خالص']]));
+  row('الأيام اللي فاتت المفتوحة تحت', sel('logOpenDays', [['1', 'آخر يوم بس'], ['3', 'آخر 3 أيام'], ['7', 'آخر 7 أيام'], ['30', 'آخر 30 يوم'], ['9999', 'كلها']]));
+  f.append(el('h4', null, 'التذكير'));
+  row('التذكير شغال', chk('reminders'), 'دوس 🔔 جنب المهمة، أو اكتب @14:00 أو @3pm آخر السطر');
+  row('صوت مع الإشعار', chk('sound'));
+  if (isElectron) {
+    row('لما أقفل الشباك يفضل شغال جنب الساعة', chk('closeToTray'), 'عشان التذكيرات توصلك والبرنامج مقفول');
+    row('يفتح مع الويندوز', chk('openAtLogin'));
+  }
+  const test = el('button', 'btn', 'جرّب الإشعار'); test.type = 'button';
+  test.onclick = async () => { if (window.Notification && Notification.permission === 'default') await Notification.requestPermission(); fireReminder(note, { text: 'كده التذكير شغال ✓' }, false); };
+  row('', test);
+  f.append(el('h4', null, 'الشكل'));
+  row('الثيم', sel('theme', [['system', 'زي الويندوز'], ['light', 'فاتح'], ['dark', 'غامق']]));
+  row('حجم الخط', sel('fontSize', [['13', 'صغير'], ['15', 'عادي'], ['17', 'كبير'], ['19', 'كبير جدًا']]));
+  f.addEventListener('change', e => {
+    const k = e.target.dataset.key; if (!k) return;
+    let v = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    if (typeof DEFAULTS[k] === 'number') v = +v;
+    st[k] = v; applySettings();
+    if (k === 'doneMode' && v === 'move') { let m = false; for (const n of S.notes) if (archiveFinished(n)) m = true; if (m) { hist = []; fut = []; } }
+    if (k === 'reminders' && v && window.Notification && Notification.permission === 'default') Notification.requestPermission();
+    render(); scheduleSave();
+  });
+  modal('الإعدادات', f, 'تمام', false);
+}
+$('#openSettings').onclick = openSettings;
+
 /* ---------------- global keys ---------------- */
 window.addEventListener('keydown', e => {
   const mod = e.ctrlKey || e.metaKey; const k = e.key.toLowerCase();
@@ -803,11 +948,14 @@ setInterval(() => {
   try { S = raw ? JSON.parse(raw) : null; } catch { S = null; }
   if (!S || !Array.isArray(S.notes) || !S.notes.length) S = { version: 1, notes: [newNote('شغل')], active: null };
   for (const n of S.notes) { n.lines ||= [newLine()]; n.done ||= []; if (!n.lines.length) n.lines.push(newLine()); }
+  S.settings = { ...DEFAULTS, ...(S.settings || {}) };
+  applySettings();
   if (S.sideClosed || matchMedia('(max-width: 720px)').matches) $('#app').classList.add('side-closed');
   updateToday();
   const rolled = rollDay();
   openNote(S.active);
   if (rolled) saveNow();
+  checkReminders(true);
   if (!raw) saveNow();
   const first = L().find(l => !l.text) || L()[L().length - 1]; if (first) focusLine(first.id);
 })();

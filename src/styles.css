@@ -16,8 +16,13 @@
   --indent: 26px;
   --font: "Segoe UI", "Segoe UI Variable", Tahoma, "Noto Sans Arabic", system-ui, sans-serif;
 }
+:root[data-theme="dark"] { color-scheme: dark;
+    --bg: #17191c; --paper: #1f2226; --ink: #e6e7e9; --muted: #8b9099; --faint: #4a4f57;
+    --line: #2b2f34; --accent: #6ea0ff; --accent-soft: #24324a; --sec: #f3f4f6; --done: #4cc47f;
+    --pill: #2b2f35; --pill-ink: #b6bac1; --hl: #7a6500; --hl-cur: #b5581a;
+}
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) { color-scheme: dark;
     --bg: #17191c; --paper: #1f2226; --ink: #e6e7e9; --muted: #8b9099; --faint: #4a4f57;
     --line: #2b2f34; --accent: #6ea0ff; --accent-soft: #24324a; --sec: #f3f4f6; --done: #4cc47f;
     --pill: #2b2f35; --pill-ink: #b6bac1; --hl: #7a6500; --hl-cur: #b5581a;
@@ -25,7 +30,7 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
-body { background: var(--bg); color: var(--ink); font-family: var(--font); font-size: 15px; }
+body { background: var(--bg); color: var(--ink); font-family: var(--font); font-size: var(--fs, 15px); }
 button { font: inherit; color: inherit; cursor: pointer; }
 input { font: inherit; color: inherit; }
 [hidden] { display: none !important; }
@@ -95,8 +100,8 @@ body:not(.electron) .electron-only { display: none !important; }
 .box.bullet::before { width: 5px; height: 5px; border: none; border-radius: 50%; background: var(--muted); }
 .box.bullet:hover::before { width: 12px; height: 12px; border: 1.6px solid var(--done); background: transparent; border-radius: 4px; }
 
-.text { flex: 0 1 auto; min-width: 60px; min-height: 26px; line-height: 26px; outline: none; white-space: pre-wrap; word-break: break-word; unicode-bidi: plaintext; text-align: start; }
-.row.section .text { font-weight: 700; font-size: 16.5px; color: var(--sec); }
+.text { flex: 0 1 auto; min-width: 60px; min-height: 26px; line-height: 1.75; outline: none; white-space: pre-wrap; word-break: break-word; unicode-bidi: plaintext; text-align: start; }
+.row.section .text { font-weight: 700; font-size: 1.1em; color: var(--sec); }
 .text:empty::before { content: attr(data-ph); color: var(--faint); pointer-events: none; }
 .text:not(:focus):empty::before { content: ""; }
 .row.section .text:empty::before { content: "اسم القسم…"; color: var(--faint); }
@@ -173,4 +178,30 @@ body:not(.electron) .electron-only { display: none !important; }
   #page { padding: 14px 12px 120px; }
   .handle, .date, .est-add { opacity: .7; }
   #today { display: none; }
+}
+
+/* ---------- reminders ---------- */
+.rem { background: #fff3d6; color: #8a5a00; border-radius: 999px; padding: 1px 9px; white-space: nowrap; cursor: pointer; }
+.rem.fired { background: #ffe1dc; color: #b3261e; }
+:root[data-theme="dark"] .rem { background: #3a3020; color: #f0c674; }
+.rem-add { color: var(--faint); opacity: 0; cursor: pointer; padding: 1px 4px; border-radius: 4px; font-size: 11px; filter: grayscale(1); }
+.row:hover .rem-add, .row:focus-within .rem-add { opacity: 1; }
+.rem-add:hover { background: var(--pill); filter: none; }
+.row.is-done .rem { opacity: .5; }
+#remPicker { position: fixed; opacity: 0; pointer-events: none; width: 1px; height: 1px; }
+body[data-date="always"] .date { opacity: .85; }
+body[data-date="never"] .date { display: none; }
+
+/* ---------- settings ---------- */
+.settings h4 { margin: 14px 0 4px; font-size: 13px; color: var(--accent); }
+.settings h4:first-child { margin-top: 0; }
+.set-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.set-l { font-weight: 600; font-size: 14px; }
+.set-h { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.set-row select { padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-size: 13px; }
+.set-row input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
+:root[data-theme="dark"] .rem.fired { background: #4a2320; color: #ff8a80; }
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] .rem { background: #3a3020; color: #f0c674; }
+  :root[data-theme="system"] .rem.fired { background: #4a2320; color: #ff8a80; }
 }

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, dialog, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, Menu, Tray, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -9,6 +9,31 @@ const dataFile = path.join(dataDir, 'taskaya-data.json');
 const backupDir = path.join(dataDir, 'backups');
 const stateFile = path.join(dataDir, 'window-state.json');
 let win = null;
+let tray = null;
+let quitting = false;
+let prefs = { closeToTray: true, openAtLogin: false };
+app.setAppUserModelId('app.taskaya.notes');
+
+function showWin() { if (!win) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+function ensureTray() {
+  if (tray || !prefs.closeToTray) return;
+  const img = nativeImage.createFromPath(path.join(__dirname, 'build', 'icon.png')).resize({ width: 16, height: 16 });
+  tray = new Tray(img);
+  tray.setToolTip('تاسكاية');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'افتح تاسكاية', click: showWin },
+    { type: 'separator' },
+    { label: 'خروج', click: () => { quitting = true; app.quit(); } }
+  ]));
+  tray.on('click', showWin);
+}
+ipcMain.on('prefs', (_e, p) => {
+  prefs = { ...prefs, ...p };
+  if (prefs.closeToTray) ensureTray(); else if (tray) { tray.destroy(); tray = null; }
+  if (app.isPackaged) { try { app.setLoginItemSettings({ openAtLogin: !!prefs.openAtLogin, args: ['--hidden'] }); } catch { /* ignore */ } }
+});
+ipcMain.on('focus', showWin);
+ipcMain.on('flash', () => { if (win && !win.isFocused()) win.flashFrame(true); });
 
 function writeAtomic(file, content) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -60,6 +85,7 @@ function createWindow() {
     minWidth: 420, minHeight: 360,
     title: 'تاسكاية',
     backgroundColor: '#f6f5f2',
+    show: !process.argv.includes('--hidden'),
     autoHideMenuBar: true,
     icon: path.join(__dirname, 'build', 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, spellcheck: false }
@@ -70,7 +96,12 @@ function createWindow() {
   const keep = () => {
     try { writeAtomic(stateFile, JSON.stringify({ ...win.getNormalBounds(), maximized: win.isMaximized() })); } catch { /* ignore */ }
   };
-  win.on('close', keep);
+  win.on('close', e => {
+    keep();
+    if (prefs.closeToTray && !quitting) { e.preventDefault(); win.hide(); }
+  });
+  win.on('focus', () => win.flashFrame(false));
+  if (process.argv.includes('--hidden')) win.once('ready-to-show', () => win.hide());
 }
 
 // minimal menu so zoom / devtools shortcuts keep working without a visible menu bar
@@ -79,6 +110,7 @@ Menu.setApplicationMenu(Menu.buildFromTemplate([
   { label: 'Edit', submenu: [{ role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] }
 ]));
 
-app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+app.on('second-instance', showWin);
+app.on('before-quit', () => { quitting = true; });
 app.whenReady().then(createWindow);
 app.on('window-all-closed', () => app.quit());
