@@ -5,7 +5,7 @@ const fs = require('fs');
 if (!app.requestSingleInstanceLock()) { app.quit(); }
 
 const dataDir = app.getPath('userData');
-const dataFile = path.join(dataDir, 'daftar-data.json');
+const dataFile = path.join(dataDir, 'taskaya-data.json');
 const backupDir = path.join(dataDir, 'backups');
 const stateFile = path.join(dataDir, 'window-state.json');
 let win = null;
@@ -21,9 +21,9 @@ function dailyBackup(content) {
   try {
     fs.mkdirSync(backupDir, { recursive: true });
     const d = new Date();
-    const name = `daftar-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`;
+    const name = `taskaya-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`;
     fs.writeFileSync(path.join(backupDir, name), content, 'utf8');
-    const files = fs.readdirSync(backupDir).filter(f => f.startsWith('daftar-')).sort();
+    const files = fs.readdirSync(backupDir).filter(f => f.startsWith('taskaya-')).sort();
     while (files.length > 30) fs.unlinkSync(path.join(backupDir, files.shift()));
   } catch (e) { console.error('backup failed', e); }
 }
@@ -58,7 +58,7 @@ function createWindow() {
   win = new BrowserWindow({
     ...b,
     minWidth: 420, minHeight: 360,
-    title: 'دفتر',
+    title: 'تاسكاية',
     backgroundColor: '#f6f5f2',
     autoHideMenuBar: true,
     icon: path.join(__dirname, 'build', 'icon.png'),

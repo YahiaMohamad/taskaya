@@ -1,8 +1,8 @@
 {
-  "name": "daftar",
-  "productName": "Daftar",
+  "name": "taskaya",
+  "productName": "Taskaya",
   "version": "1.0.0",
-  "description": "دفتر — بديل بسيط لـ Google Keep لمهام الشغل اليومية",
+  "description": "تاسكاية — بديل بسيط لـ Google Keep لمهام الشغل اليومية",
   "main": "main.js",
   "license": "MIT",
   "scripts": {
@@ -14,8 +14,8 @@
     "electron-builder": "^25.1.8"
   },
   "build": {
-    "appId": "app.daftar.notes",
-    "productName": "Daftar",
+    "appId": "app.taskaya.notes",
+    "productName": "Taskaya",
     "files": ["main.js", "preload.js", "src/**/*", "build/icon.png"],
     "directories": { "output": "dist" },
     "win": {
@@ -24,13 +24,13 @@
         { "target": "portable", "arch": ["x64"] }
       ],
       "icon": "build/icon.png",
-      "artifactName": "Daftar-${version}-${arch}-${target}.${ext}"
+      "artifactName": "Taskaya-${version}-${arch}-${target}.${ext}"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "Daftar"
+      "shortcutName": "Taskaya"
     }
   }
 }

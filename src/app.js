@@ -1,5 +1,5 @@
 'use strict';
-/* دفتر — a plain, endless task notebook.
+/* تاسكاية — a plain, endless task notebook.
    Model: each note is a flat list of lines {id,text,level,created,est,collapsed}.
    level 0 = section header, 1 = task, 2+ = notes under a task (e.g. meeting notes).
    Finished tasks move (with their sub-lines) into note.done, grouped by the day they were finished. */
@@ -17,7 +17,7 @@ const isElectron = !!window.api;
 if (isElectron) document.body.classList.add('electron');
 
 /* ---------------- storage ---------------- */
-const KEY = 'daftar-data-v1';
+const KEY = 'taskaya-data-v1';
 const store = {
   async load() {
     if (isElectron) return window.api.load();
@@ -117,16 +117,18 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
 
 function sectionTotals() {
   const t = {}; let sec = null;
-  for (const l of L()) { if (l.level === 0) { sec = l.id; t[sec] = 0; } else if (sec && l.est) t[sec] += estMin(l.est); }
+  for (const l of L()) { if (l.level === 0) { sec = l.id; t[sec] = 0; } else if (sec && l.est && !l.doneAt) t[sec] += estMin(l.est); }
   return t;
 }
 
-function rowEl(l, i, kids, totals) {
-  const r = el('div', 'row lv' + Math.min(l.level, 9) + (l.level === 0 ? ' section' : ''));
+function underDone(i) { let lv = L()[i].level; for (let k = i - 1; k >= 0 && lv > 1; k--) if (L()[k].level < lv) { if (L()[k].doneAt) return true; lv = L()[k].level; } return false; }
+function rowEl(l, i, kids, totals, inDone) {
+  if (inDone === undefined) inDone = underDone(i);
+  const r = el('div', 'row lv' + Math.min(l.level, 9) + (l.level === 0 ? ' section' : '') + (l.doneAt ? ' checked' : '') + (l.doneAt || inDone ? ' is-done' : ''));
   r.dataset.id = l.id; r.style.setProperty('--lv', l.level);
   const h = el('span', 'handle', '⠿'); h.title = 'اسحب عشان تنقل'; r.append(h);
   const f = el('span', 'fold', kids ? (l.collapsed ? '◂' : '▾') : ''); if (kids) f.title = l.collapsed ? 'افتح' : 'اقفل'; r.append(f);
-  if (l.level >= 1) { const b = el('span', 'box' + (l.level >= 2 ? ' bullet' : '')); b.title = 'خلصت (Ctrl+Enter)'; r.append(b); }
+  if (l.level >= 1) { const b = el('span', 'box' + (l.level >= 2 ? ' bullet' : '')); b.title = l.doneAt ? 'رجّعها مش خالصة' : 'خلصت (Ctrl+Enter)'; r.append(b); }
   const t = el('div', 'text'); t.contentEditable = 'plaintext-only'; t.spellcheck = false;
   t.dataset.ph = l.level === 0 ? 'اسم القسم…' : 'اكتب…'; t.textContent = l.text; r.append(t);
   const m = el('span', 'meta');
@@ -144,12 +146,15 @@ function rowEl(l, i, kids, totals) {
 function render() {
   const totals = sectionTotals();
   const frag = document.createDocumentFragment();
-  let hideLv = null; const A = L();
+  let hideLv = null, doneLv = null; const A = L();
   for (let i = 0; i < A.length; i++) {
     const l = A[i];
+    if (doneLv !== null && l.level <= doneLv) doneLv = null;
+    const inDone = doneLv !== null;
+    if (l.doneAt && doneLv === null && l.level > 0) doneLv = l.level;
     if (hideLv !== null) { if (l.level > hideLv) continue; hideLv = null; }
     const kids = hasKids(i);
-    frag.append(rowEl(l, i, kids, totals));
+    frag.append(rowEl(l, i, kids, totals, inDone));
     if (l.collapsed && kids) hideLv = l.level;
   }
   doc.replaceChildren(frag);
@@ -174,11 +179,10 @@ function renderDone() {
   const days = Object.keys(byDay).sort().reverse();
   const openDays = new Set([...box.querySelectorAll('details[open]')].map(d => d.dataset.day));
   const frag = document.createDocumentFragment();
-  frag.append(el('div', 'done-title', 'المُنجز'));
   for (const day of days) {
     const det = el('details', 'day' + (day === curDay ? ' today' : '')); det.dataset.day = day;
-    if (day === curDay || openDays.has(day)) det.open = true;
-    const sum = el('summary', null, (day === curDay ? 'النهارده · ' : '') + fmtLong(day));
+    if (day === curDay || openDays.has(day) || days.indexOf(day) < 7) det.open = true;
+    const sum = el('summary', null, fmtLong(day));
     sum.append(el('span', 'cnt', `(${byDay[day].length})`));
     det.append(sum);
     for (const e of byDay[day].sort((a, b) => a.at - b.at)) {
@@ -310,16 +314,35 @@ function deleteLine(i, focusPrev = true) {
 function toggleDone(id) {
   const i = idx(id); if (i < 0) return; const l = L()[i]; if (l.level === 0) return;
   pushHist(); commitText(id);
-  const si = sectionIndex(i), pi = parentIndex(i);
-  const sec = si >= 0 ? L()[si] : null;
-  const parent = pi >= 0 && L()[pi].level > 0 ? L()[pi] : null;
-  const nextFocus = neighborRow(id, 1) || neighborRow(id, -1);
-  const e = blockEnd(i); const base = l.level;
-  const blk = L().splice(i, e - i).map(b => ({ ...b, level: b.level - base, collapsed: undefined }));
-  note.done.push({ id: uid(), date: curDay, at: Date.now(), secId: sec?.id || null, secText: sec?.text || '', parentText: parent?.text || '', lines: blk });
-  if (!L().length) L().push(newLine());
-  render(); scheduleSave();
-  if (nextFocus && lineById(nextFocus)) focusLine(nextFocus);
+  if (l.doneAt) { delete l.doneAt; delete l.doneTs; }
+  else { l.doneAt = curDay; l.doneTs = Date.now(); }
+  render(); scheduleSave(); focusLine(id);
+}
+
+/* At the start of a new day, lines checked on earlier days leave the list and go
+   under that day's heading in the log. Unchecked lines stay where they are. */
+function archiveFinished(n) {
+  const A = n.lines; let moved = false;
+  for (let i = 0; i < A.length;) {
+    const l = A[i];
+    if (l.level > 0 && l.doneAt && l.doneAt < curDay) {
+      let e = i + 1; while (e < A.length && A[e].level > l.level) e++;
+      let sec = null, parent = null;
+      for (let k = i - 1; k >= 0; k--) { if (!parent && A[k].level < l.level && A[k].level > 0) parent = A[k]; if (A[k].level === 0) { sec = A[k]; break; } }
+      const base = l.level;
+      const blk = A.splice(i, e - i).map(b => { const c = { ...b, level: b.level - base }; delete c.collapsed; delete c.doneAt; delete c.doneTs; return c; });
+      n.done.push({ id: uid(), date: l.doneAt, at: l.doneTs || 0, secId: sec?.id || null, secText: sec?.text || '', parentText: parent?.text || '', lines: blk });
+      moved = true;
+    } else i++;
+  }
+  if (!A.length) A.push(newLine());
+  return moved;
+}
+function rollDay() {
+  let moved = false;
+  for (const n of S.notes) if (archiveFinished(n)) moved = true;
+  if (moved) { hist = []; fut = []; }
+  return moved;
 }
 
 function restoreDone(entryId) {
@@ -612,7 +635,7 @@ function renderNoteList() {
     if (q) { const s = norm(n.title + '\n' + noteText(n)); let c = 0, p = s.indexOf(q); while (p !== -1) { c++; p = s.indexOf(q, p + q.length); } if (!c) continue; count = c; }
     const it = el('div', 'note-item' + (n.id === note.id ? ' active' : '')); it.dataset.id = n.id;
     it.append(el('span', 'nt', n.title || 'بدون عنوان'));
-    const open = n.lines.filter(l => l.level === 1 && l.text.trim()).length;
+    const open = n.lines.filter(l => l.level === 1 && l.text.trim() && !l.doneAt).length;
     it.append(el('span', 'nc', q ? `${count} نتيجة` : String(open)));
     it.title = q ? '' : `${open} مهمة مفتوحة`;
     frag.append(it);
@@ -668,7 +691,7 @@ function parseText(txt, baseLevel = 1) {
   return out;
 }
 function noteToText(n) {
-  const lines = n.lines.filter(l => l.text.trim()).map(l => l.level === 0 ? (l.text) : '  '.repeat(l.level - 1) + '- ' + l.text + (l.est ? ` ~${l.est}` : ''));
+  const lines = n.lines.filter(l => l.text.trim()).map(l => l.level === 0 ? (l.text) : '  '.repeat(l.level - 1) + (l.doneAt ? '✓ ' : '- ') + l.text + (l.est ? ` ~${l.est}` : ''));
   const days = {}; for (const e of n.done) (days[e.date] ||= []).push(e);
   for (const d of Object.keys(days).sort()) {
     lines.push('', fmtLong(d) + ':');
@@ -711,7 +734,7 @@ $('#menu').addEventListener('click', async e => {
     catch { const ta = el('textarea'); ta.value = txt; await modal('انسخ النص', ta, 'قفل', false); }
   }
   if (act === 'export-json') {
-    const json = JSON.stringify(S, null, 1); const name = `daftar-backup-${todayISO()}.json`;
+    const json = JSON.stringify(S, null, 1); const name = `taskaya-backup-${todayISO()}.json`;
     if (isElectron) { await window.api.exportFile(name, json); }
     else { const a = el('a'); a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
   }
@@ -765,8 +788,14 @@ window.addEventListener('keydown', e => {
 }, true);
 
 /* ---------------- day rollover ---------------- */
-function updateToday() { $('#today').textContent = fmtLong(curDay); }
-setInterval(() => { const t = todayISO(); if (t !== curDay) { curDay = t; updateToday(); renderDone(); } }, 30000);
+function updateToday() { $('#dayHead').textContent = fmtLong(curDay); }
+setInterval(() => {
+  const t = todayISO(); if (t === curDay) return;
+  curDay = t; updateToday();
+  const keep = focusedId(); const off = keep ? caretOffset(textEl(keep)) : 0; if (keep) commitText(keep);
+  if (rollDay()) { saveNow(); }
+  render(); if (keep && lineById(keep)) focusLine(keep, off);
+}, 30000);
 
 /* ---------------- boot ---------------- */
 (async function boot() {
@@ -776,7 +805,9 @@ setInterval(() => { const t = todayISO(); if (t !== curDay) { curDay = t; update
   for (const n of S.notes) { n.lines ||= [newLine()]; n.done ||= []; if (!n.lines.length) n.lines.push(newLine()); }
   if (S.sideClosed || matchMedia('(max-width: 720px)').matches) $('#app').classList.add('side-closed');
   updateToday();
+  const rolled = rollDay();
   openNote(S.active);
+  if (rolled) saveNow();
   if (!raw) saveNow();
   const first = L().find(l => !l.text) || L()[L().length - 1]; if (first) focusLine(first.id);
 })();

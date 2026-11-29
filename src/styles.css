@@ -120,12 +120,21 @@ body:not(.electron) .electron-only { display: none !important; }
 ::highlight(sq) { background-color: var(--hl); }
 ::highlight(sqcur) { background-color: var(--hl-cur); color: #000; }
 
+#dayHead { font-size: 15px; font-weight: 700; color: var(--accent); margin: 0 0 12px; }
+.row.is-done .text { text-decoration: line-through; color: var(--muted); }
+.row.is-done.section .text { text-decoration: none; }
+.row.checked .box::before { background: var(--done); border-color: var(--done); }
+.row.checked .box { position: relative; }
+.row.checked .box::after { content: "✓"; position: absolute; color: #fff; font-size: 11px; font-weight: 700; }
+.row.checked .box.bullet::before { width: 12px; height: 12px; border-radius: 4px; }
+.row.is-done .est { opacity: .5; }
+
 /* ---------- done log ---------- */
-#doneLog { border-top: 1px dashed var(--faint); padding-top: 14px; }
+#doneLog { margin-top: 8px; }
 #doneLog:empty { display: none; }
 .done-title { font-weight: 700; color: var(--done); margin-bottom: 6px; }
-.day { margin: 4px 0 10px; }
-.day > summary { list-style: none; cursor: pointer; padding: 6px 4px; color: var(--muted); font-weight: 600; display: flex; gap: 8px; align-items: center; border-radius: 6px; }
+.day { border-top: 1.5px solid var(--faint); margin: 0 0 6px; padding-top: 6px; }
+.day > summary { list-style: none; cursor: pointer; padding: 6px 4px; color: var(--sec); font-weight: 700; font-size: 15px; display: flex; gap: 8px; align-items: center; border-radius: 6px; }
 .day > summary::-webkit-details-marker { display: none; }
 .day > summary::before { content: "◂"; font-size: 11px; }
 .day[open] > summary::before { content: "▾"; }

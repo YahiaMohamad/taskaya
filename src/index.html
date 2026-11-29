@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
-<title>دفتر</title>
+<title>تاسكاية</title>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <div id="app">
   <aside id="sidebar">
     <div class="side-head">
-      <span class="brand">دفتر</span>
+      <span class="brand">تاسكاية</span>
       <button id="newNote" class="icon-btn" title="نوت جديدة">＋</button>
     </div>
     <input id="globalSearch" class="side-search" type="search" placeholder="بحث في كل النوتس…">
@@ -25,7 +25,6 @@
     <header id="topbar">
       <button id="toggleSide" class="icon-btn" title="القائمة">☰</button>
       <input id="noteTitle" dir="auto" spellcheck="false">
-      <span id="today"></span>
       <button id="addSection" class="btn" title="قسم جديد">＋ قسم</button>
       <button id="openSearch" class="icon-btn" title="بحث في النوت (Ctrl+F)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button>
       <div class="menu-wrap">
@@ -53,6 +52,7 @@
 
     <div id="scroller">
       <div id="page">
+        <div id="dayHead"></div>
         <div id="doc"></div>
         <div id="docPad" title="اضغط هنا لسطر جديد"></div>
         <div id="doneLog"></div>
