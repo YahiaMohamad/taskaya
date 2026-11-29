@@ -16,21 +16,41 @@
   "build": {
     "appId": "app.taskaya.notes",
     "productName": "Taskaya",
-    "files": ["main.js", "preload.js", "src/**/*", "build/icon.png"],
-    "directories": { "output": "dist" },
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "build/icon.png"
+    ],
+    "directories": {
+      "output": "dist"
+    },
     "win": {
       "target": [
-        { "target": "nsis", "arch": ["x64"] },
-        { "target": "portable", "arch": ["x64"] }
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
       ],
-      "icon": "build/icon.png",
-      "artifactName": "Taskaya-${version}-${arch}-${target}.${ext}"
+      "icon": "build/icon.png"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "Taskaya"
+      "shortcutName": "Taskaya",
+      "artifactName": "Taskaya-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Taskaya-Portable-${version}.${ext}"
     }
   }
 }

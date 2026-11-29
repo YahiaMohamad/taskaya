@@ -5,8 +5,8 @@
 
 ## التحميل
 نزّل آخر نسخة من صفحة [Releases](../../releases):
-- `Taskaya-x.y.z-x64-nsis.exe`: برنامج تثبيت
-- `Taskaya-x.y.z-x64-portable.exe`: يشتغل على طول من غير تثبيت
+- `Taskaya-Setup-x.y.z.exe`: برنامج تثبيت
+- `Taskaya-Portable-x.y.z.exe`: يشتغل على طول من غير تثبيت
 
 ## طريقة الاستخدام
 | الحركة | بتعمل إيه |
