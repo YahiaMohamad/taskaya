@@ -12,7 +12,7 @@
   <aside id="sidebar">
     <div class="side-head">
       <span class="brand">تاسكاية</span>
-      <button id="newNote" class="icon-btn" title="نوت جديدة">＋</button>
+      <button id="newNote" class="icon-btn" title="نوت جديدة (شغل، حياة، أي حاجة)">＋</button>
     </div>
     <input id="globalSearch" class="side-search" type="search" placeholder="بحث في كل النوتس…">
     <div id="noteList"></div>
@@ -31,15 +31,18 @@
       <div class="menu-wrap">
         <button id="menuBtn" class="icon-btn" title="المزيد">⋯</button>
         <div id="menu" hidden>
-          <button data-act="import-text">استيراد نص (من Google Keep)</button>
-          <button data-act="copy-text">نسخ النوت كنص</button>
-          <button data-act="export-json">تصدير نسخة احتياطية</button>
-          <button data-act="import-json">استرجاع نسخة احتياطية</button>
-          <button data-act="open-data" class="electron-only">فتح فولدر البيانات</button>
-          <button data-act="settings">الإعدادات</button>
-          <button data-act="shortcuts">اختصارات الكيبورد</button>
+          <button data-act="morning">☀️ ملخص النهارده</button>
+          <button data-act="settings">⚙️ الإعدادات</button>
+          <button data-act="shortcuts">⌨️ اختصارات الكيبورد</button>
           <hr>
-          <button data-act="delete-note" class="danger">مسح النوت دي</button>
+          <button data-act="import-text">📥 استيراد نص (من Google Keep)</button>
+          <button data-act="copy-text">📋 نسخ النوت كنص</button>
+          <button data-act="export-txt">📤 تصدير النوت كملف نصي</button>
+          <button data-act="export-json">💾 نسخة احتياطية لكل النوتس</button>
+          <button data-act="import-json">♻️ استرجاع نسخة احتياطية</button>
+          <button data-act="open-data" class="electron-only">📂 فولدر البيانات</button>
+          <hr>
+          <button data-act="delete-note" class="danger">🗑️ مسح النوت دي</button>
         </div>
       </div>
     </header>

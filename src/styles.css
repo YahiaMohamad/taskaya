@@ -205,3 +205,27 @@ body[data-date="never"] .date { display: none; }
   :root[data-theme="system"] .rem { background: #3a3020; color: #f0c674; }
   :root[data-theme="system"] .rem.fired { background: #4a2320; color: #ff8a80; }
 }
+
+/* ---------- reminder editor, alerts, morning ---------- */
+.rem-edit { display: flex; flex-direction: column; gap: 10px; }
+.rem-task { font-weight: 600; background: var(--pill); border-radius: 8px; padding: 8px 10px; }
+.rem-edit .quick { display: flex; gap: 6px; flex-wrap: wrap; }
+.rem-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.rem-row input, .rem-row select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; }
+.danger-btn { color: #d0453a; align-self: flex-start; }
+.stale { font-size: 12px; cursor: default; }
+#alerts { position: fixed; bottom: 18px; inset-inline-end: 18px; display: flex; flex-direction: column; gap: 10px; z-index: 45; width: min(340px, 92vw); }
+.alert { background: var(--paper); border: 1px solid var(--line); border-inline-start: 4px solid #f0a500; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.18); padding: 10px 12px; animation: pop .2s ease-out; }
+@keyframes pop { from { transform: translateY(10px); opacity: 0; } }
+.al-head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--muted); font-weight: 600; }
+.al-x { border: none; background: none; color: var(--muted); }
+.al-body { font-weight: 600; margin: 6px 0 8px; cursor: pointer; unicode-bidi: plaintext; }
+.al-acts { display: flex; gap: 6px; flex-wrap: wrap; }
+.al-acts .btn { padding: 4px 9px; font-size: 12.5px; }
+.morning .m-greet { font-size: 16px; font-weight: 700; margin-bottom: 12px; }
+.m-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.m-stat { background: var(--pill); border-radius: 10px; padding: 10px; text-align: center; }
+.m-num { font-size: 20px; font-weight: 700; }
+.m-lab { font-size: 12px; color: var(--muted); }
+.m-sub { margin: 14px 0 4px; font-weight: 700; }
+.m-list { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }

@@ -41,6 +41,9 @@ const DEFAULTS = {
   fontSize: 15,
   reminders: true,
   sound: true,
+  staleDays: 7,          // mark open tasks older than this (0 = off)
+  morning: true,         // morning summary on the first open of the day
+  quickKey: 'CommandOrControl+Alt+N', // desktop only: global quick-add shortcut
   closeToTray: true,     // desktop only: closing the window keeps reminders running
   openAtLogin: false     // desktop only
 };
@@ -170,8 +173,13 @@ function rowEl(l, i, kids, totals, inDone) {
   } else {
     if (l.est) { const e = el('span', 'est', l.est); e.title = 'الوقت المتوقع — اضغط للتعديل'; m.append(e); }
     else { const e = el('span', 'est-add', '⏱'); e.title = 'حط وقت متوقع (أو اكتب ~2h آخر السطر)'; m.append(e); }
-    if (l.remind) { const rb = el('span', 'rem' + (l.reminded && !l.doneAt ? ' fired' : ''), '🔔 ' + fmtRem(l.remind)); rb.title = 'تذكير — اضغط للتعديل'; m.append(rb); }
+    if (l.remind) {
+      const when = l.snoozeUntil ? '😴 ' + fmtRem(localDT(new Date(l.snoozeUntil))) : (l.repeat ? '🔁 ' : '🔔 ') + fmtRem(l.remind);
+      const rb = el('span', 'rem' + (l.reminded && !l.doneAt && !l.snoozeUntil ? ' fired' : ''), when);
+      rb.title = (l.repeat ? `بيتكرر ${REPEAT_SHORT[l.repeat]} — ` : '') + 'اضغط للتعديل، كليك يمين للمسح'; m.append(rb);
+    }
     else if (S.settings.reminders && !l.doneAt) { const rb = el('span', 'rem-add', '🔔'); rb.title = 'فكّرني في معاد (أو اكتب @14:00 آخر السطر)'; m.append(rb); }
+    if (isStale(l)) { const sx = el('span', 'stale', '🕰️'); sx.title = `بقالها ${ageDays(l.created)} يوم مفتوحة`; m.append(sx); }
     const d = el('span', 'date', fmtShort(l.created || todayISO())); d.title = 'تاريخ الطلب — اضغط للتعديل'; m.append(d);
   }
   r.append(m);
@@ -495,7 +503,7 @@ doc.addEventListener('click', e => {
   if (e.target.closest('.box')) { toggleDone(id); return; }
   if (e.target.closest('.date')) { openDatePicker(id, e.target.closest('.date')); return; }
   if (e.target.closest('.est, .est-add')) { editEst(id, e.target.closest('.est, .est-add')); return; }
-  if (e.target.closest('.rem, .rem-add')) { openRemPicker(id, e.target.closest('.rem, .rem-add')); return; }
+  if (e.target.closest('.rem, .rem-add')) { openRemPicker(id); return; }
   if (!e.target.closest('.text')) focusLine(id);
 });
 
@@ -787,6 +795,12 @@ $('#menu').addEventListener('click', async e => {
   if (act === 'open-data' && isElectron) window.api.openDataFolder();
   if (act === 'shortcuts') showShortcuts();
   if (act === 'settings') openSettings();
+  if (act === 'morning') showMorning();
+  if (act === 'export-txt') {
+    const txt = noteToText(note); const name = `${(note.title || 'note').replace(/[\\/:*?"<>|]/g, '_')}-${todayISO()}.txt`;
+    if (isElectron) await window.api.exportFile(name, txt);
+    else { const a = el('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + txt], { type: 'text/plain;charset=utf-8' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+  }
   if (act === 'delete-note') {
     if (!(await modal('مسح النوت', el('p', null, `متأكد إنك عايز تمسح "${note.title}"؟ (فيه نسخ احتياطية يومية في فولدر البيانات)`), 'امسح'))) return;
     S.notes = S.notes.filter(n => n.id !== note.id); if (!S.notes.length) S.notes.push(newNote());
@@ -809,10 +823,11 @@ function showShortcuts() {
     ['Ctrl+Enter', 'خلصت المهمة (تنزل في المُنجز بتاع النهارده)'], ['Alt+↑ / Alt+↓', 'طلّع / نزّل المهمة ومعاها اللي تحتها'],
     ['Ctrl+.', 'افتح / اقفل اللي تحت السطر'], ['Ctrl+F', 'بحث في النوت'], ['Ctrl+Z / Ctrl+Y', 'تراجع / إعادة'],
     ['# في أول السطر', 'حوّله لقسم'], ['~2h آخر السطر', 'الوقت المتوقع (h ساعات، m دقايق، d أيام)'],
+    ['@14:00 أو @3pm آخر السطر', 'تذكير (ودوس 🔔 للتكرار)'], ['Ctrl+Alt+N من أي مكان', 'مهمة جديدة بسرعة (من الإعدادات)'],
     ['⠿', 'اسحب من هنا عشان تنقل المهمة أو القسم'],
   ];
   const tb = el('table'); for (const [k, v] of rows) { const tr = el('tr'); const a = el('td'); a.append(el('kbd', null, k)); tr.append(a, el('td', null, v)); tb.append(tr); }
-  modal('اختصارات الكيبورد', tb, 'تمام', false);
+  modal('⌨️ اختصارات الكيبورد', tb, 'تمام', false);
 }
 let toastT;
 function toast(msg) {
@@ -821,25 +836,51 @@ function toast(msg) {
 }
 
 /* ---------------- reminders ---------------- */
-const rp = el('input'); rp.type = 'datetime-local'; rp.id = 'remPicker'; rp.tabIndex = -1; document.body.append(rp);
-let remFor = null;
-function openRemPicker(id, anchor) {
-  remFor = id; const l = lineById(id);
-  if (l.remind) rp.value = l.remind;
-  else { const d = new Date(Date.now() + 3600e3); d.setMinutes(0, 0, 0); rp.value = `${isoOf(d)}T${pad(d.getHours())}:00`; }
-  const r = anchor.getBoundingClientRect(); rp.style.left = r.left + 'px'; rp.style.top = r.bottom + 'px';
-  if (Notification && Notification.permission === 'default') Notification.requestPermission();
-  try { rp.showPicker(); } catch { rp.focus(); }
+const REPEATS = [['', 'مرة واحدة'], ['daily', '🔁 كل يوم'], ['workdays', '🔁 أيام الشغل (الأحد–الخميس)'], ['weekly', '🔁 كل أسبوع'], ['monthly', '🔁 كل شهر']];
+const REPEAT_SHORT = { daily: 'يوميًا', workdays: 'أيام الشغل', weekly: 'أسبوعيًا', monthly: 'شهريًا' };
+const localDT = d => `${isoOf(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+function nextOcc(remind, repeat) {
+  const d = new Date(remind); const now = Date.now();
+  let guard = 0;
+  do {
+    if (repeat === 'weekly') d.setDate(d.getDate() + 7);
+    else if (repeat === 'monthly') d.setMonth(d.getMonth() + 1);
+    else { d.setDate(d.getDate() + 1); if (repeat === 'workdays') while (d.getDay() === 5 || d.getDay() === 6) d.setDate(d.getDate() + 1); }
+  } while (d.getTime() <= now && ++guard < 2000);
+  return localDT(d);
 }
-rp.addEventListener('change', () => {
-  const l = remFor && lineById(remFor); if (!l) return;
+function askPermission() { try { if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); } catch { /* ignore */ } }
+
+async function openRemPicker(id) {
+  const l = lineById(id); if (!l) return; commitText(id); askPermission();
+  const box = el('div', 'rem-edit');
+  const dt = el('input'); dt.type = 'datetime-local';
+  if (l.remind) dt.value = l.remind;
+  else { const d = new Date(Date.now() + 3600e3); d.setMinutes(0, 0, 0); dt.value = localDT(d); }
+  const quick = el('div', 'quick');
+  const q = (label, fn) => { const b = el('button', 'btn', label); b.type = 'button'; b.onclick = () => { dt.value = localDT(fn()); }; quick.append(b); };
+  q('⏱️ بعد ساعة', () => new Date(Date.now() + 3600e3));
+  q('🌇 النهارده 5 م', () => { const d = new Date(); d.setHours(17, 0, 0, 0); return d; });
+  q('🌅 بكره 9 ص', () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d; });
+  const rep = el('select'); for (const [v, t] of REPEATS) { const o = el('option', null, t); o.value = v; rep.append(o); } rep.value = l.repeat || '';
+  const lab = (t, c) => { const w = el('label', 'rem-row'); w.append(el('span', null, t), c); return w; };
+  box.append(el('div', 'rem-task', l.text || '(سطر فاضي)'), quick, lab('📅 المعاد', dt), lab('🔁 التكرار', rep));
+  let removed = false;
+  if (l.remind) { const rm = el('button', 'btn danger-btn', '🗑️ شيل التذكير'); rm.type = 'button'; rm.onclick = () => { removed = true; $('#modalOk').click(); }; box.append(rm); }
+  if (!(await modal('🔔 تذكير', box, 'حفظ'))) return;
   pushHist();
-  if (rp.value) { l.remind = rp.value; delete l.reminded; } else { delete l.remind; delete l.reminded; }
+  if (removed || !dt.value) { delete l.remind; delete l.reminded; delete l.repeat; delete l.snoozeUntil; }
+  else {
+    l.remind = dt.value; delete l.reminded; delete l.snoozeUntil;
+    if (rep.value) l.repeat = rep.value; else delete l.repeat;
+    if (l.repeat && new Date(l.remind).getTime() < Date.now()) l.remind = nextOcc(l.remind, l.repeat);
+  }
   refreshRow(l.id); scheduleSave();
-});
+}
 doc.addEventListener('contextmenu', e => {
   const rb = e.target.closest('.rem'); if (!rb) return; e.preventDefault();
-  const l = lineById(rb.closest('.row').dataset.id); pushHist(); delete l.remind; delete l.reminded; refreshRow(l.id); scheduleSave(); toast('اتشال التذكير');
+  const l = lineById(rb.closest('.row').dataset.id); pushHist();
+  delete l.remind; delete l.reminded; delete l.repeat; delete l.snoozeUntil; refreshRow(l.id); scheduleSave(); toast('🔕 اتشال التذكير');
 });
 function beep() {
   try {
@@ -852,29 +893,131 @@ function beep() {
     setTimeout(() => ac.close(), 1200);
   } catch { /* no audio */ }
 }
-function fireReminder(n, l, late) {
-  l.reminded = true;
-  const title = (late ? 'فاتك تذكير · ' : 'تذكير · ') + (n.title || 'تاسكاية');
-  if (S.settings.sound) beep();
+function notify(title, body, onClick, tag) {
   try {
     if (window.Notification && Notification.permission === 'granted') {
-      const no = new Notification(title, { body: l.text || '(سطر فاضي)', requireInteraction: true, tag: l.id });
-      no.onclick = () => { if (isElectron) window.api.focus(); else window.focus(); if (note.id !== n.id) openNote(n.id); focusLine(l.id); no.close(); };
-    } else toast('🔔 ' + l.text);
-  } catch { toast('🔔 ' + l.text); }
+      const no = new Notification(title, { body, requireInteraction: true, tag, silent: true });
+      no.onclick = () => { if (isElectron) window.api.focus(); else window.focus(); onClick && onClick(); no.close(); };
+      return true;
+    }
+  } catch { /* ignore */ }
+  return false;
+}
+
+/* in-app alert cards with snooze buttons */
+const alerts = el('div'); alerts.id = 'alerts'; document.body.append(alerts);
+function showAlert(n, l, late) {
+  alerts.querySelector(`[data-line="${l.id}"]`)?.remove();
+  const c = el('div', 'alert'); c.dataset.line = l.id; c.dataset.note = n.id;
+  const head = el('div', 'al-head', (late ? '⏰ فاتك تذكير' : '🔔 تذكير') + (n.title ? ' · ' + n.title : ''));
+  const x = el('button', 'al-x', '✕'); x.title = 'قفل'; head.append(x);
+  const body = el('div', 'al-body', l.text || '(سطر فاضي)');
+  const acts = el('div', 'al-acts');
+  const b = (label, act) => { const k = el('button', 'btn', label); k.dataset.act = act; acts.append(k); };
+  if (!l.repeat) b('✅ خلصت', 'done');
+  b('😴 10 دقايق', 's10'); b('😴 ساعة', 's60'); b('🌅 بكره', 'stom');
+  c.append(head, body, acts); alerts.append(c);
+}
+alerts.addEventListener('click', e => {
+  const c = e.target.closest('.alert'); if (!c) return;
+  const n = S.notes.find(x => x.id === c.dataset.note); const l = n && n.lines.find(x => x.id === c.dataset.line);
+  if (e.target.closest('.al-x')) { c.remove(); return; }
+  if (e.target.closest('.al-body') && n && l) { if (note.id !== n.id) openNote(n.id); focusLine(l.id); return; }
+  const act = e.target.closest('[data-act]')?.dataset.act; if (!act) return;
+  c.remove(); if (!l) return;
+  if (act === 'done') { if (note.id !== n.id) openNote(n.id); toggleDone(l.id); return; }
+  let t;
+  if (act === 's10') t = Date.now() + 10 * 60e3;
+  else if (act === 's60') t = Date.now() + 60 * 60e3;
+  else { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); t = d.getTime(); }
+  l.snoozeUntil = t; delete l.reminded;
+  toast('😴 هفكرك ' + fmtRem(localDT(new Date(t))));
+  render(); scheduleSave();
+});
+
+function fireReminder(n, l, late) {
+  if (S.settings.sound) beep();
+  showAlert(n, l, late);
+  notify((late ? '⏰ فاتك تذكير · ' : '🔔 تذكير · ') + (n.title || 'تاسكاية'), l.text || '', () => { if (note.id !== n.id) openNote(n.id); focusLine(l.id); }, l.id);
   if (isElectron) window.api.flash();
 }
 function checkReminders(boot) {
   if (!S.settings.reminders) return;
   const now = Date.now(); let fired = false;
   for (const n of S.notes) for (const l of n.lines) {
-    if (!l.remind || l.reminded || l.doneAt) continue;
+    if (!l.remind || l.doneAt) continue;
+    if (l.snoozeUntil) { if (l.snoozeUntil <= now) { delete l.snoozeUntil; fireReminder(n, l, false); fired = true; } continue; }
+    if (l.reminded) continue;
     const t = new Date(l.remind).getTime();
-    if (t <= now) { fireReminder(n, l, boot && now - t > 120000); fired = true; }
+    if (t <= now) {
+      fireReminder(n, l, boot && now - t > 120000); fired = true;
+      if (l.repeat) l.remind = nextOcc(l.remind, l.repeat); else l.reminded = true;
+    }
   }
   if (fired) { render(); scheduleSave(); }
 }
 setInterval(() => checkReminders(false), 10000);
+
+/* ---------------- old tasks ---------------- */
+function ageDays(iso) { return Math.round((parseISO(curDay) - parseISO(iso || curDay)) / 864e5); }
+function isStale(l) { const d = S.settings.staleDays; return d > 0 && l.level >= 1 && !l.doneAt && l.text.trim() && ageDays(l.created) >= d; }
+
+/* ---------------- morning summary ---------------- */
+function morningData() {
+  const out = { open: 0, mins: 0, stale: 0, rems: [], notes: [], yesterday: 0 };
+  const y = new Date(); y.setDate(y.getDate() - 1); const yIso = isoOf(y);
+  for (const n of S.notes) {
+    let open = 0;
+    for (const l of n.lines) {
+      if (l.level === 0 || l.doneAt || !l.text.trim()) continue;
+      if (l.level === 1) open++;
+      if (l.est) out.mins += estMin(l.est);
+      if (isStale(l)) out.stale++;
+      const t = l.snoozeUntil ? localDT(new Date(l.snoozeUntil)) : l.remind;
+      if (t && t.slice(0, 10) <= curDay && (!l.reminded || l.snoozeUntil)) out.rems.push({ t, text: l.text, note: n.title });
+    }
+    out.open += open; if (open) out.notes.push([n.title, open]);
+    out.yesterday += n.done.filter(e => e.date === yIso).length;
+  }
+  out.rems.sort((a, b) => a.t.localeCompare(b.t));
+  return out;
+}
+function showMorning() {
+  const d = morningData(); const h = new Date().getHours();
+  const box = el('div', 'morning');
+  const greet = h < 12 ? 'صباح الخير ☀️' : h < 18 ? 'أهلًا 👋' : 'مساء الخير 🌙';
+  box.append(el('div', 'm-greet', greet + ' — ' + fmtLong(curDay)));
+  const stats = el('div', 'm-stats');
+  const st = (emo, num, lab) => { const c = el('div', 'm-stat'); c.append(el('div', 'm-num', emo + ' ' + num), el('div', 'm-lab', lab)); stats.append(c); };
+  st('📋', d.open, 'مهمة مفتوحة'); st('⏳', fmtMin(d.mins) || '0', 'وقت متوقع'); st('✅', d.yesterday, 'خلصتهم امبارح');
+  if (S.settings.staleDays) st('🕰️', d.stale, `بقالهم +${S.settings.staleDays} يوم`);
+  box.append(stats);
+  if (d.notes.length > 1) { const u = el('div', 'm-list'); for (const [t, c] of d.notes) u.append(el('div', null, `📒 ${t}: ${c}`)); box.append(u); }
+  if (d.rems.length) {
+    box.append(el('div', 'm-sub', '🔔 تذكيرات النهارده'));
+    const u = el('div', 'm-list'); for (const r of d.rems) u.append(el('div', null, `${fmtRem(r.t)} — ${r.text}`)); box.append(u);
+  }
+  modal('☀️ ملخص النهارده', box, 'يلا بينا 💪', false);
+}
+function maybeMorning() {
+  if (!S.settings.morning || S.lastMorning === curDay || new Date().getHours() < 5) return;
+  S.lastMorning = curDay; scheduleSave();
+  const d = morningData();
+  if (!document.hasFocus()) notify('☀️ صباح الخير', `عندك ${d.open} مهمة مفتوحة${d.mins ? ' (' + fmtMin(d.mins) + ')' : ''}`, showMorning, 'morning');
+  if ($('#modal').hidden) showMorning();
+}
+setInterval(maybeMorning, 60000);
+
+/* ---------------- quick add (global shortcut) ---------------- */
+function quickAdd() {
+  if (!$('#modal').hidden) return;
+  const keep = focusedId(); if (keep) commitText(keep);
+  pushHist();
+  const nl = newLine('', 1);
+  note.lines.splice(0, 0, nl);
+  render(); focusLine(nl.id); scheduleSave();
+}
+if (isElectron && window.api.onQuickAdd) window.api.onQuickAdd(quickAdd);
 
 /* ---------------- settings ---------------- */
 function applySettings() {
@@ -882,42 +1025,50 @@ function applySettings() {
   document.documentElement.dataset.theme = st.theme;
   document.documentElement.style.setProperty('--fs', st.fontSize + 'px');
   document.body.dataset.date = st.showDate;
-  if (isElectron) window.api.setPrefs({ closeToTray: st.closeToTray && st.reminders, openAtLogin: st.openAtLogin });
+  if (isElectron) window.api.setPrefs({ closeToTray: st.closeToTray && st.reminders, openAtLogin: st.openAtLogin, quickKey: st.quickKey });
 }
 function openSettings() {
   const st = S.settings; const f = el('div', 'settings');
   const row = (label, ctrl, hint) => { const r = el('label', 'set-row'); const t = el('div'); t.append(el('div', 'set-l', label)); if (hint) t.append(el('div', 'set-h', hint)); r.append(t, ctrl); f.append(r); };
   const sel = (key, opts) => { const x = el('select'); for (const [v, t] of opts) { const o = el('option', null, t); o.value = v; x.append(o); } x.value = String(st[key]); x.dataset.key = key; return x; };
   const chk = key => { const x = el('input'); x.type = 'checkbox'; x.checked = !!st[key]; x.dataset.key = key; return x; };
-  f.append(el('h4', null, 'المهام'));
-  row('لما أعلّم على مهمة إنها خلصت', sel('doneMode', [['stay', 'تفضل متشطبة مكانها لآخر اليوم'], ['move', 'تنزل تحت على طول']]));
-  row('تاريخ الطلب جنب السطر', sel('showDate', [['hover', 'يبان لما أقف عليه بالماوس'], ['always', 'ظاهر على طول'], ['never', 'مخفي خالص']]));
-  row('الأيام اللي فاتت المفتوحة تحت', sel('logOpenDays', [['1', 'آخر يوم بس'], ['3', 'آخر 3 أيام'], ['7', 'آخر 7 أيام'], ['30', 'آخر 30 يوم'], ['9999', 'كلها']]));
-  f.append(el('h4', null, 'التذكير'));
+  f.append(el('h4', null, '✅ المهام'));
+  row('لما أعلّم على مهمة إنها خلصت', sel('doneMode', [['stay', '✏️ تفضل متشطبة مكانها لآخر اليوم'], ['move', '⬇️ تنزل تحت على طول']]));
+  row('📅 تاريخ الطلب جنب السطر', sel('showDate', [['hover', 'يبان لما أقف عليه بالماوس'], ['always', 'ظاهر على طول'], ['never', 'مخفي خالص']]));
+  row('🕰️ نبهني على المهام القديمة', sel('staleDays', [['0', 'لأ'], ['3', 'بعد 3 أيام'], ['7', 'بعد أسبوع'], ['14', 'بعد أسبوعين'], ['30', 'بعد شهر']]), 'بتظهر 🕰️ جنب المهمة اللي بقالها مفتوحة كتير');
+  row('📚 الأيام اللي فاتت المفتوحة تحت', sel('logOpenDays', [['1', 'آخر يوم بس'], ['3', 'آخر 3 أيام'], ['7', 'آخر 7 أيام'], ['30', 'آخر 30 يوم'], ['9999', 'كلها']]));
+  f.append(el('h4', null, '🔔 التذكير'));
   row('التذكير شغال', chk('reminders'), 'دوس 🔔 جنب المهمة، أو اكتب @14:00 أو @3pm آخر السطر');
-  row('صوت مع الإشعار', chk('sound'));
+  row('🔊 صوت مع الإشعار', chk('sound'));
   if (isElectron) {
-    row('لما أقفل الشباك يفضل شغال جنب الساعة', chk('closeToTray'), 'عشان التذكيرات توصلك والبرنامج مقفول');
-    row('يفتح مع الويندوز', chk('openAtLogin'));
+    row('🖥️ لما أقفل الشباك يفضل شغال جنب الساعة', chk('closeToTray'), 'عشان التذكيرات توصلك والبرنامج مقفول');
+    row('🚀 يفتح مع الويندوز', chk('openAtLogin'));
   }
-  const test = el('button', 'btn', 'جرّب الإشعار'); test.type = 'button';
-  test.onclick = async () => { if (window.Notification && Notification.permission === 'default') await Notification.requestPermission(); fireReminder(note, { text: 'كده التذكير شغال ✓' }, false); };
+  const test = el('button', 'btn', '🧪 جرّب الإشعار'); test.type = 'button';
+  test.onclick = async () => { try { if (window.Notification && Notification.permission === 'default') await Notification.requestPermission(); } catch { /* ignore */ } fireReminder(note, { id: 'test', text: 'كده التذكير شغال ✓' }, false); };
   row('', test);
-  f.append(el('h4', null, 'الشكل'));
-  row('الثيم', sel('theme', [['system', 'زي الويندوز'], ['light', 'فاتح'], ['dark', 'غامق']]));
-  row('حجم الخط', sel('fontSize', [['13', 'صغير'], ['15', 'عادي'], ['17', 'كبير'], ['19', 'كبير جدًا']]));
+  f.append(el('h4', null, '☀️ الصبح'));
+  row('ملخص أول اليوم', chk('morning'), 'أول مرة تفتح البرنامج في اليوم: عدد المهام والوقت وتذكيرات النهارده');
+  if (isElectron) {
+    f.append(el('h4', null, '⌨️ اختصار من أي مكان في الويندوز'));
+    row('⚡ مهمة جديدة بسرعة', sel('quickKey', [['CommandOrControl+Alt+N', 'Ctrl+Alt+N'], ['CommandOrControl+Shift+Space', 'Ctrl+Shift+Space'], ['CommandOrControl+Alt+T', 'Ctrl+Alt+T'], ['Alt+Shift+N', 'Alt+Shift+N'], ['', 'مقفول']]), 'يفتح تاسكاية على سطر جديد فوق خالص في النوت المفتوحة');
+  }
+  f.append(el('h4', null, '🎨 الشكل'));
+  row('الثيم', sel('theme', [['system', '💻 زي الويندوز'], ['light', '☀️ فاتح'], ['dark', '🌙 غامق']]));
+  row('🔠 حجم الخط', sel('fontSize', [['13', 'صغير'], ['15', 'عادي'], ['17', 'كبير'], ['19', 'كبير جدًا']]));
   f.addEventListener('change', e => {
     const k = e.target.dataset.key; if (!k) return;
     let v = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
     if (typeof DEFAULTS[k] === 'number') v = +v;
     st[k] = v; applySettings();
     if (k === 'doneMode' && v === 'move') { let m = false; for (const n of S.notes) if (archiveFinished(n)) m = true; if (m) { hist = []; fut = []; } }
-    if (k === 'reminders' && v && window.Notification && Notification.permission === 'default') Notification.requestPermission();
+    if (k === 'reminders' && v) askPermission();
     render(); scheduleSave();
   });
-  modal('الإعدادات', f, 'تمام', false);
+  modal('⚙️ الإعدادات', f, 'تمام', false);
 }
 $('#openSettings').onclick = openSettings;
+if (isElectron && window.api.onQuickKeyFailed) window.api.onQuickKeyFailed(k => toast(`⚠️ الاختصار ${k.replace('CommandOrControl', 'Ctrl')} مستخدم في برنامج تاني — غيّره من الإعدادات`));
 
 /* ---------------- global keys ---------------- */
 window.addEventListener('keydown', e => {
@@ -940,6 +1091,7 @@ setInterval(() => {
   const keep = focusedId(); const off = keep ? caretOffset(textEl(keep)) : 0; if (keep) commitText(keep);
   if (rollDay()) { saveNow(); }
   render(); if (keep && lineById(keep)) focusLine(keep, off);
+  maybeMorning();
 }, 30000);
 
 /* ---------------- boot ---------------- */
@@ -956,6 +1108,7 @@ setInterval(() => {
   openNote(S.active);
   if (rolled) saveNow();
   checkReminders(true);
-  if (!raw) saveNow();
+  setTimeout(maybeMorning, 600);
+  if (!raw) { S.lastMorning = curDay; saveNow(); }
   const first = L().find(l => !l.text) || L()[L().length - 1]; if (first) focusLine(first.id);
 })();

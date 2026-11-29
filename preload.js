@@ -8,5 +8,7 @@ contextBridge.exposeInMainWorld('api', {
   exportFile: (name, content) => ipcRenderer.invoke('export', name, content),
   setPrefs: prefs => ipcRenderer.send('prefs', prefs),
   focus: () => ipcRenderer.send('focus'),
-  flash: () => ipcRenderer.send('flash')
+  flash: () => ipcRenderer.send('flash'),
+  onQuickAdd: cb => ipcRenderer.on('quick-add', () => cb()),
+  onQuickKeyFailed: cb => ipcRenderer.on('quick-key-failed', (_e, k) => cb(k))
 });

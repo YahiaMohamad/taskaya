@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, dialog, Menu, Tray, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, Menu, Tray, nativeImage, globalShortcut } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -11,7 +11,17 @@ const stateFile = path.join(dataDir, 'window-state.json');
 let win = null;
 let tray = null;
 let quitting = false;
-let prefs = { closeToTray: true, openAtLogin: false };
+let prefs = { closeToTray: true, openAtLogin: false, quickKey: 'CommandOrControl+Alt+N' };
+let activeKey = null;
+function registerQuickKey() {
+  if (activeKey === (prefs.quickKey || '')) return;
+  if (activeKey) globalShortcut.unregister(activeKey);
+  activeKey = null;
+  if (!prefs.quickKey) return;
+  let ok = false;
+  try { ok = globalShortcut.register(prefs.quickKey, () => { showWin(); win && win.webContents.send('quick-add'); }); } catch { ok = false; }
+  if (ok) activeKey = prefs.quickKey; else if (win) win.webContents.send('quick-key-failed', prefs.quickKey);
+}
 app.setAppUserModelId('app.taskaya.notes');
 
 function showWin() { if (!win) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
@@ -29,6 +39,7 @@ function ensureTray() {
 }
 ipcMain.on('prefs', (_e, p) => {
   prefs = { ...prefs, ...p };
+  registerQuickKey();
   if (prefs.closeToTray) ensureTray(); else if (tray) { tray.destroy(); tray = null; }
   if (app.isPackaged) { try { app.setLoginItemSettings({ openAtLogin: !!prefs.openAtLogin, args: ['--hidden'] }); } catch { /* ignore */ } }
 });
@@ -68,9 +79,10 @@ ipcMain.handle('save', (_e, content) => save(content));
 ipcMain.on('save-sync', (e, content) => { try { e.returnValue = save(content); } catch { e.returnValue = false; } });
 ipcMain.handle('open-data', () => shell.openPath(dataDir));
 ipcMain.handle('export', async (_e, name, content) => {
-  const r = await dialog.showSaveDialog(win, { defaultPath: name, filters: [{ name: 'JSON', extensions: ['json'] }] });
+  const ext = path.extname(name).slice(1) || 'txt';
+  const r = await dialog.showSaveDialog(win, { defaultPath: name, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
   if (r.canceled || !r.filePath) return false;
-  fs.writeFileSync(r.filePath, content, 'utf8');
+  fs.writeFileSync(r.filePath, ext === 'txt' ? '\ufeff' + content : content, 'utf8');
   return true;
 });
 
@@ -114,3 +126,4 @@ app.on('second-instance', showWin);
 app.on('before-quit', () => { quitting = true; });
 app.whenReady().then(createWindow);
 app.on('window-all-closed', () => app.quit());
+app.on('will-quit', () => globalShortcut.unregisterAll());
