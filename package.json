@@ -1,0 +1,36 @@
+{
+  "name": "daftar",
+  "productName": "Daftar",
+  "version": "1.0.0",
+  "description": "دفتر — بديل بسيط لـ Google Keep لمهام الشغل اليومية",
+  "main": "main.js",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --publish never"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "app.daftar.notes",
+    "productName": "Daftar",
+    "files": ["main.js", "preload.js", "src/**/*", "build/icon.png"],
+    "directories": { "output": "dist" },
+    "win": {
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "portable", "arch": ["x64"] }
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "Daftar-${version}-${arch}-${target}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Daftar"
+    }
+  }
+}

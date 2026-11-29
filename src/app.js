@@ -1,0 +1,782 @@
+'use strict';
+/* دفتر — a plain, endless task notebook.
+   Model: each note is a flat list of lines {id,text,level,created,est,collapsed}.
+   level 0 = section header, 1 = task, 2+ = notes under a task (e.g. meeting notes).
+   Finished tasks move (with their sub-lines) into note.done, grouped by the day they were finished. */
+
+const $ = (s, r = document) => r.querySelector(s);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const LOC = 'ar-EG-u-nu-latn';
+const pad = n => String(n).padStart(2, '0');
+const isoOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const todayISO = () => isoOf(new Date());
+const parseISO = iso => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); };
+const fmtShort = iso => parseISO(iso).toLocaleDateString(LOC, { day: 'numeric', month: 'short' });
+const fmtLong = iso => parseISO(iso).toLocaleDateString(LOC, { weekday: 'long', day: 'numeric', month: 'long' });
+const isElectron = !!window.api;
+if (isElectron) document.body.classList.add('electron');
+
+/* ---------------- storage ---------------- */
+const KEY = 'daftar-data-v1';
+const store = {
+  async load() {
+    if (isElectron) return window.api.load();
+    try { return localStorage.getItem(KEY); } catch { return null; }
+  },
+  save(json) {
+    if (isElectron) return window.api.save(json);
+    try { localStorage.setItem(KEY, json); } catch { /* storage unavailable */ }
+  },
+  saveSync(json) {
+    if (isElectron) return window.api.saveSync(json);
+    try { localStorage.setItem(KEY, json); } catch { /* storage unavailable */ }
+  }
+};
+
+let S = null;      // whole state
+let note = null;   // active note
+let curDay = todayISO();
+
+const newLine = (text = '', level = 1) => ({ id: uid(), text, level, created: todayISO() });
+function newNote(title) {
+  return { id: uid(), title: title || 'شغل', created: todayISO(), lines: [newLine('', 1)], done: [] };
+}
+
+let saveTimer = null;
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  $('#saveState').textContent = 'بيحفظ…';
+  saveTimer = setTimeout(saveNow, 350);
+}
+async function saveNow() {
+  clearTimeout(saveTimer); saveTimer = null;
+  try { await store.save(JSON.stringify(S)); $('#saveState').textContent = 'محفوظ ✓'; }
+  catch (e) { $('#saveState').textContent = 'حصلت مشكلة في الحفظ!'; console.error(e); }
+  renderNoteList();
+}
+window.addEventListener('beforeunload', () => { if (saveTimer) store.saveSync(JSON.stringify(S)); });
+
+/* ---------------- undo / redo ---------------- */
+let hist = [], fut = [], lastTextPush = 0, lastTextLine = null;
+const snap = () => JSON.stringify({ lines: note.lines, done: note.done });
+function pushHist() { hist.push(snap()); if (hist.length > 400) hist.shift(); fut = []; lastTextPush = 0; }
+function pushHistText(lineId) {
+  const now = Date.now();
+  if (now - lastTextPush > 1200 || lineId !== lastTextLine) { hist.push(snap()); if (hist.length > 400) hist.shift(); fut = []; }
+  lastTextPush = now; lastTextLine = lineId;
+}
+function applySnap(s) { const o = JSON.parse(s); note.lines = o.lines; note.done = o.done; }
+function undo() {
+  if (!hist.length) return;
+  const keep = focusedId();
+  fut.push(snap()); applySnap(hist.pop()); lastTextPush = 0;
+  render(); scheduleSave(); if (keep) focusLine(keep);
+}
+function redo() {
+  if (!fut.length) return;
+  const keep = focusedId();
+  hist.push(snap()); applySnap(fut.pop()); lastTextPush = 0;
+  render(); scheduleSave(); if (keep) focusLine(keep);
+}
+
+/* ---------------- tree helpers (flat list) ---------------- */
+const L = () => note.lines;
+const idx = id => note.lines.findIndex(l => l.id === id);
+const lineById = id => note.lines.find(l => l.id === id);
+function blockEnd(i) { const lv = L()[i].level; let j = i + 1; while (j < L().length && L()[j].level > lv) j++; return j; }
+function hasKids(i) { return i + 1 < L().length && L()[i + 1].level > L()[i].level; }
+function sectionIndex(i) { for (let k = i; k >= 0; k--) if (L()[k].level === 0) return k; return -1; }
+function parentIndex(i) { const lv = L()[i].level; for (let k = i - 1; k >= 0; k--) if (L()[k].level < lv) return k; return -1; }
+
+/* ---------------- time estimates ---------------- */
+const EST_RE = /\s~\s*(\d+(?:[.,]\d+)?\s*(?:hrs?|h|mins?|m|d|ساعات|ساعة|ساعه|س|دقايق|دقائق|دقيقة|دقيقه|د|أيام|ايام|يوم|ي)?)\s*$/i;
+function estMin(s) {
+  if (!s) return 0;
+  const m = String(s).trim().match(/^(\d+(?:[.,]\d+)?)\s*(.*)$/);
+  if (!m) return 0;
+  const n = parseFloat(m[1].replace(',', '.')); const u = m[2].toLowerCase();
+  if (/^(m|min|د|دق)/.test(u)) return n;
+  if (/^(d|ي|يوم|أيام|ايام)/.test(u)) return n * 480;
+  return n * 60;
+}
+function fmtMin(min) {
+  if (!min) return '';
+  if (min < 60) return Math.round(min) + 'm';
+  const h = Math.round(min / 6) / 10; return h + 'h';
+}
+function extractEst(l) {
+  const m = l.text.match(EST_RE);
+  if (!m) return false;
+  l.est = m[1].replace(/\s+/g, ''); l.text = l.text.slice(0, m.index).replace(/\s+$/, '');
+  return true;
+}
+
+/* ---------------- rendering ---------------- */
+const doc = $('#doc');
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+function sectionTotals() {
+  const t = {}; let sec = null;
+  for (const l of L()) { if (l.level === 0) { sec = l.id; t[sec] = 0; } else if (sec && l.est) t[sec] += estMin(l.est); }
+  return t;
+}
+
+function rowEl(l, i, kids, totals) {
+  const r = el('div', 'row lv' + Math.min(l.level, 9) + (l.level === 0 ? ' section' : ''));
+  r.dataset.id = l.id; r.style.setProperty('--lv', l.level);
+  const h = el('span', 'handle', '⠿'); h.title = 'اسحب عشان تنقل'; r.append(h);
+  const f = el('span', 'fold', kids ? (l.collapsed ? '◂' : '▾') : ''); if (kids) f.title = l.collapsed ? 'افتح' : 'اقفل'; r.append(f);
+  if (l.level >= 1) { const b = el('span', 'box' + (l.level >= 2 ? ' bullet' : '')); b.title = 'خلصت (Ctrl+Enter)'; r.append(b); }
+  const t = el('div', 'text'); t.contentEditable = 'plaintext-only'; t.spellcheck = false;
+  t.dataset.ph = l.level === 0 ? 'اسم القسم…' : 'اكتب…'; t.textContent = l.text; r.append(t);
+  const m = el('span', 'meta');
+  if (l.level === 0) {
+    const tot = totals && totals[l.id]; if (tot) { const p = el('span', 'total', fmtMin(tot)); p.title = 'مجموع الوقت المتبقي في القسم'; m.append(p); }
+  } else {
+    if (l.est) { const e = el('span', 'est', l.est); e.title = 'الوقت المتوقع — اضغط للتعديل'; m.append(e); }
+    else { const e = el('span', 'est-add', '⏱'); e.title = 'حط وقت متوقع (أو اكتب ~2h آخر السطر)'; m.append(e); }
+    const d = el('span', 'date', fmtShort(l.created || todayISO())); d.title = 'تاريخ الطلب — اضغط للتعديل'; m.append(d);
+  }
+  r.append(m);
+  return r;
+}
+
+function render() {
+  const totals = sectionTotals();
+  const frag = document.createDocumentFragment();
+  let hideLv = null; const A = L();
+  for (let i = 0; i < A.length; i++) {
+    const l = A[i];
+    if (hideLv !== null) { if (l.level > hideLv) continue; hideLv = null; }
+    const kids = hasKids(i);
+    frag.append(rowEl(l, i, kids, totals));
+    if (l.collapsed && kids) hideLv = l.level;
+  }
+  doc.replaceChildren(frag);
+  renderDone();
+  if (searchOpen) runSearch(false);
+}
+
+function refreshRow(id) {
+  const i = idx(id); const old = doc.querySelector(`.row[data-id="${id}"]`);
+  if (i < 0 || !old) return;
+  old.replaceWith(rowEl(L()[i], i, hasKids(i), sectionTotals()));
+  const si = sectionIndex(i);
+  if (si >= 0 && si !== i) { const so = doc.querySelector(`.row[data-id="${L()[si].id}"]`); if (so) so.replaceWith(rowEl(L()[si], si, hasKids(si), sectionTotals())); }
+}
+
+function renderDone() {
+  const box = $('#doneLog');
+  const entries = note.done || [];
+  if (!entries.length) { box.replaceChildren(); return; }
+  const byDay = {};
+  for (const e of entries) (byDay[e.date] ||= []).push(e);
+  const days = Object.keys(byDay).sort().reverse();
+  const openDays = new Set([...box.querySelectorAll('details[open]')].map(d => d.dataset.day));
+  const frag = document.createDocumentFragment();
+  frag.append(el('div', 'done-title', 'المُنجز'));
+  for (const day of days) {
+    const det = el('details', 'day' + (day === curDay ? ' today' : '')); det.dataset.day = day;
+    if (day === curDay || openDays.has(day)) det.open = true;
+    const sum = el('summary', null, (day === curDay ? 'النهارده · ' : '') + fmtLong(day));
+    sum.append(el('span', 'cnt', `(${byDay[day].length})`));
+    det.append(sum);
+    for (const e of byDay[day].sort((a, b) => a.at - b.at)) {
+      e.lines.forEach((l, k) => {
+        const r = el('div', 'drow' + (k === 0 ? ' top' : '')); r.dataset.entry = e.id; r.style.setProperty('--lv', l.level);
+        const b = el('span', 'box' + (k === 0 ? '' : ' bullet')); if (k === 0) { b.title = 'رجّعها للمهام'; b.dataset.restore = e.id; }
+        r.append(b);
+        r.append(el('div', 'text', l.text));
+        if (k === 0) {
+          if (l.est) r.append(el('span', 'chip', l.est));
+          const ctx = [e.secText, e.parentText].filter(Boolean).join(' › ');
+          if (ctx) r.append(el('span', 'chip', ctx.replace(/[:：]\s*$/, '')));
+          const del = el('button', 'del', '✕'); del.title = 'امسحها من السجل'; del.dataset.del = e.id; r.append(del);
+        }
+        det.append(r);
+      });
+    }
+    frag.append(det);
+  }
+  box.replaceChildren(frag);
+}
+
+/* ---------------- caret helpers ---------------- */
+function textEl(id) { return doc.querySelector(`.row[data-id="${id}"] .text`); }
+function focusedId() { const a = document.activeElement; return a && a.classList.contains('text') && a.closest('.row') ? a.closest('.row').dataset.id : null; }
+function setCaret(t, off) {
+  t.normalize();
+  const r = document.createRange(); const tn = t.firstChild;
+  if (!tn) r.setStart(t, 0); else r.setStart(tn, Math.max(0, Math.min(off, tn.length)));
+  r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+}
+function caretOffset(t) {
+  const s = getSelection(); if (!s.rangeCount) return 0;
+  const r = s.getRangeAt(0); const pre = r.cloneRange(); pre.selectNodeContents(t); pre.setEnd(r.startContainer, r.startOffset);
+  return pre.toString().length;
+}
+function focusLine(id, off) {
+  const t = textEl(id); if (!t) return;
+  t.focus({ preventScroll: true }); setCaret(t, off == null ? t.textContent.length : off);
+  const rr = t.getBoundingClientRect(), sr = $('#scroller').getBoundingClientRect();
+  if (rr.top < sr.top + 10 || rr.bottom > sr.bottom - 10) t.scrollIntoView({ block: 'center' });
+}
+function caretEdge(t, up) {
+  const s = getSelection(); if (!s.rangeCount || !t.textContent) return true;
+  const rects = s.getRangeAt(0).getClientRects(); if (!rects.length) return true;
+  const c = rects[0], b = t.getBoundingClientRect();
+  return up ? c.top - b.top < 18 : b.bottom - c.bottom < 18;
+}
+function visibleRows() { return [...doc.querySelectorAll('.row')]; }
+function neighborRow(id, dir) {
+  const rows = visibleRows(); const k = rows.findIndex(r => r.dataset.id === id);
+  const n = rows[k + dir]; return n ? n.dataset.id : null;
+}
+
+/* ---------------- editing operations ---------------- */
+function commitText(id) {
+  const l = lineById(id); const t = textEl(id); if (!l || !t) return false;
+  l.text = t.textContent;
+  if (l.level > 0 && extractEst(l)) { refreshRow(id); scheduleSave(); return true; }
+  return false;
+}
+
+function splitLine(i, t) {
+  const l = L()[i];
+  pushHist();
+  const off = caretOffset(t); const txt = t.textContent; l.text = txt;
+  if (txt === '' && l.level > 1) { shiftBlock(i, -1); render(); focusLine(l.id, 0); scheduleSave(); return; }
+  if (off === 0 && txt !== '') {
+    const nl = newLine('', l.level === 0 ? 0 : l.level);
+    L().splice(i, 0, nl); render(); focusLine(l.id, 0); scheduleSave(); return;
+  }
+  const before = txt.slice(0, off), after = txt.slice(off);
+  l.text = before; extractEst(l);
+  let pos, level;
+  if (hasKids(i) && !l.collapsed) { pos = i + 1; level = l.level + 1; }
+  else { pos = blockEnd(i); level = l.level === 0 ? 1 : l.level; }
+  const nl = newLine(after, level);
+  L().splice(pos, 0, nl); render(); focusLine(nl.id, 0); scheduleSave();
+}
+
+function shiftBlock(i, d) {
+  const e = blockEnd(i);
+  for (let k = i; k < e; k++) L()[k].level = Math.max(0, L()[k].level + d);
+}
+function indent(i) {
+  if (i === 0) return;
+  const l = L()[i], prev = L()[i - 1];
+  if (l.level + 1 > prev.level + 1) return;
+  pushHist(); commitText(l.id); const off = caretOffset(textEl(l.id));
+  if (prev.collapsed) prev.collapsed = false;
+  shiftBlock(i, 1); render(); focusLine(l.id, off); scheduleSave();
+}
+function outdent(i) {
+  const l = L()[i]; if (l.level === 0) return;
+  pushHist(); commitText(l.id); const off = caretOffset(textEl(l.id));
+  shiftBlock(i, -1); render(); focusLine(l.id, off); scheduleSave();
+}
+
+function moveBlock(i, dir) {
+  const l = L()[i]; const e = blockEnd(i); const A = L();
+  pushHist(); commitText(l.id); const off = caretOffset(textEl(l.id));
+  if (dir < 0) {
+    let j = i - 1; while (j >= 0 && A[j].level > l.level) j--;
+    if (j < 0) { hist.pop(); return; }
+    if (A[j].level === l.level) { const blk = A.splice(i, e - i); A.splice(j, 0, ...blk); }
+    else if (l.level === 1 && A[j].level === 0) {
+      // first task of a section → move to the end of the previous section
+      const ps = sectionIndex(j - 1); if (ps < 0) { hist.pop(); return; }
+      const blk = A.splice(i, e - i); A.splice(j, 0, ...blk);
+    } else { hist.pop(); return; }
+  } else {
+    if (e >= A.length) { hist.pop(); return; }
+    if (A[e].level === l.level) { const ne = blockEnd(e); const nb = A.splice(e, ne - e); A.splice(i, 0, ...nb); }
+    else if (l.level === 1 && A[e].level === 0) { const sec = A[e]; A.splice(e, 1); A.splice(i, 0, sec); }
+    else { hist.pop(); return; }
+  }
+  if (A[idx(l.id) - 1]?.collapsed) A[idx(l.id) - 1].collapsed = false;
+  render(); focusLine(l.id, off); scheduleSave();
+}
+
+function deleteLine(i, focusPrev = true) {
+  const l = L()[i]; const prevId = neighborRow(l.id, -1) || neighborRow(l.id, 1);
+  if (hasKids(i)) { const e = blockEnd(i); for (let k = i + 1; k < e; k++) L()[k].level = Math.max(0, L()[k].level - 1); }
+  L().splice(i, 1);
+  if (!L().length) L().push(newLine());
+  render(); if (focusPrev && prevId && lineById(prevId)) focusLine(prevId); else focusLine(L()[0].id);
+}
+
+function toggleDone(id) {
+  const i = idx(id); if (i < 0) return; const l = L()[i]; if (l.level === 0) return;
+  pushHist(); commitText(id);
+  const si = sectionIndex(i), pi = parentIndex(i);
+  const sec = si >= 0 ? L()[si] : null;
+  const parent = pi >= 0 && L()[pi].level > 0 ? L()[pi] : null;
+  const nextFocus = neighborRow(id, 1) || neighborRow(id, -1);
+  const e = blockEnd(i); const base = l.level;
+  const blk = L().splice(i, e - i).map(b => ({ ...b, level: b.level - base, collapsed: undefined }));
+  note.done.push({ id: uid(), date: curDay, at: Date.now(), secId: sec?.id || null, secText: sec?.text || '', parentText: parent?.text || '', lines: blk });
+  if (!L().length) L().push(newLine());
+  render(); scheduleSave();
+  if (nextFocus && lineById(nextFocus)) focusLine(nextFocus);
+}
+
+function restoreDone(entryId) {
+  const k = note.done.findIndex(e => e.id === entryId); if (k < 0) return;
+  pushHist();
+  const e = note.done.splice(k, 1)[0];
+  const lines = e.lines.map(l => ({ ...l, level: l.level + 1 }));
+  let pos = L().length;
+  const si = e.secId ? idx(e.secId) : -1;
+  if (si >= 0) pos = blockEnd(si);
+  // drop a trailing empty line placeholder if the doc is just one blank line
+  if (L().length === 1 && !L()[0].text) { L().splice(0, 1); pos = 0; }
+  L().splice(pos, 0, ...lines);
+  if (si >= 0) L()[si].collapsed = false;
+  render(); scheduleSave(); focusLine(lines[0].id);
+}
+
+function addSection() {
+  pushHist();
+  const s = newLine('', 0), t = newLine('', 1);
+  if (L().length === 1 && !L()[0].text && L()[0].level === 1) L().splice(0, 1);
+  L().push(s, t); render(); focusLine(s.id); scheduleSave();
+}
+
+/* ---------------- doc events ---------------- */
+doc.addEventListener('input', e => {
+  const t = e.target.closest('.text'); if (!t) return;
+  const id = t.closest('.row').dataset.id; const l = lineById(id); if (!l) return;
+  pushHistText(id);
+  const txt = t.textContent;
+  if (txt === '' && t.firstChild) t.replaceChildren();
+  // markdown-ish shortcuts at the start of a line
+  if (l.level > 0 && /^#\s/.test(txt)) { l.text = txt.slice(2); l.level = 0; shiftKidsAfterConvert(id); render(); focusLine(id, 0); scheduleSave(); return; }
+  if (l.level === 0 && /^[-*]\s/.test(txt)) { l.text = txt.slice(2); l.level = 1; render(); focusLine(id, 0); scheduleSave(); return; }
+  l.text = txt; scheduleSave();
+  if (searchOpen) clearTimeout(searchTimer), searchTimer = setTimeout(() => runSearch(false), 250);
+});
+function shiftKidsAfterConvert() { /* children keep their levels; they now sit under the new section */ }
+
+doc.addEventListener('focusout', e => {
+  const t = e.target.closest('.text'); if (!t) return;
+  const row = t.closest('.row'); if (!row) return;
+  const id = row.dataset.id; const l = lineById(id); if (!l) return;
+  l.text = t.textContent;
+  if (l.level > 0 && extractEst(l)) { setTimeout(() => refreshRow(id), 0); scheduleSave(); }
+});
+
+doc.addEventListener('keydown', e => {
+  const t = e.target.closest('.text'); if (!t || e.isComposing) return;
+  const id = t.closest('.row').dataset.id; const i = idx(id); if (i < 0) return;
+  const l = L()[i]; const k = e.key; const mod = e.ctrlKey || e.metaKey;
+  const sel = getSelection(); const collapsed = sel.rangeCount && sel.getRangeAt(0).collapsed;
+
+  if (k === 'Enter' && mod) { e.preventDefault(); toggleDone(id); return; }
+  if (k === 'Enter') { e.preventDefault(); splitLine(i, t); return; }
+  if (k === 'Tab') { e.preventDefault(); e.shiftKey ? outdent(i) : indent(i); return; }
+  if (e.altKey && (k === 'ArrowUp' || k === 'ArrowDown')) { e.preventDefault(); moveBlock(i, k === 'ArrowUp' ? -1 : 1); return; }
+  if (mod && e.shiftKey && (k === 'ArrowUp' || k === 'ArrowDown')) { e.preventDefault(); moveBlock(i, k === 'ArrowUp' ? -1 : 1); return; }
+  if (mod && (k === '.' )) { e.preventDefault(); toggleFold(id); return; }
+  if (k === 'Backspace' && collapsed && caretOffset(t) === 0) {
+    if (t.textContent === '') {
+      if (L().length === 1) return;
+      e.preventDefault(); pushHist(); deleteLine(i); scheduleSave(); return;
+    }
+    if (l.level > 1) { e.preventDefault(); outdent(i); return; }
+    const pid = neighborRow(id, -1); if (!pid) return;
+    e.preventDefault(); pushHist();
+    const p = lineById(pid); const pl = p.text.length; p.text += t.textContent;
+    if (!p.est && l.est) p.est = l.est;
+    L().splice(i, 1); render(); focusLine(pid, pl); scheduleSave(); return;
+  }
+  if (k === 'Delete' && collapsed && caretOffset(t) === t.textContent.length) {
+    const nid = neighborRow(id, 1); if (!nid) return;
+    e.preventDefault(); pushHist();
+    const n = lineById(nid); const off = t.textContent.length; l.text = t.textContent + n.text;
+    L().splice(idx(nid), 1); render(); focusLine(id, off); scheduleSave(); return;
+  }
+  if (k === 'ArrowUp' && !e.shiftKey && caretEdge(t, true)) { const p = neighborRow(id, -1); if (p) { e.preventDefault(); focusLine(p, Math.min(caretOffset(t), lineById(p).text.length)); } return; }
+  if (k === 'ArrowDown' && !e.shiftKey && caretEdge(t, false)) { const n = neighborRow(id, 1); if (n) { e.preventDefault(); focusLine(n, Math.min(caretOffset(t), lineById(n).text.length)); } return; }
+});
+
+doc.addEventListener('paste', e => {
+  const t = e.target.closest('.text'); if (!t) return;
+  const txt = (e.clipboardData || window.clipboardData).getData('text/plain');
+  if (!txt) return;
+  e.preventDefault();
+  if (!/\r?\n/.test(txt.trim())) { document.execCommand('insertText', false, txt.replace(/\s+/g, ' ')); return; }
+  const id = t.closest('.row').dataset.id; let i = idx(id); const cur = L()[i];
+  pushHist(); cur.text = t.textContent;
+  const parsed = parseText(txt, cur.level === 0 ? 1 : cur.level);
+  if (!parsed.length) return;
+  let pos = blockEnd(i);
+  if (!cur.text) { L().splice(i, 1); pos = i; }
+  L().splice(pos, 0, ...parsed);
+  render(); focusLine(parsed[parsed.length - 1].id); scheduleSave();
+});
+
+function toggleFold(id) {
+  const i = idx(id); if (i < 0 || !hasKids(i)) return;
+  commitText(id); L()[i].collapsed = !L()[i].collapsed; render(); scheduleSave(); focusLine(id);
+}
+
+doc.addEventListener('click', e => {
+  const row = e.target.closest('.row'); if (!row) return; const id = row.dataset.id;
+  if (e.target.closest('.fold')) { toggleFold(id); return; }
+  if (e.target.closest('.box')) { toggleDone(id); return; }
+  if (e.target.closest('.date')) { openDatePicker(id, e.target.closest('.date')); return; }
+  if (e.target.closest('.est, .est-add')) { editEst(id, e.target.closest('.est, .est-add')); return; }
+  if (!e.target.closest('.text')) focusLine(id);
+});
+
+$('#docPad').addEventListener('click', () => {
+  const A = L(); const last = A[A.length - 1];
+  if (last && !last.text && last.level > 0) { focusLine(last.id); return; }
+  pushHist(); const nl = newLine('', last ? Math.max(1, last.level) : 1);
+  A.push(nl); render(); focusLine(nl.id); scheduleSave();
+});
+
+$('#doneLog').addEventListener('click', e => {
+  const r = e.target.closest('[data-restore]'); if (r) { restoreDone(r.dataset.restore); return; }
+  const d = e.target.closest('[data-del]');
+  if (d) { pushHist(); note.done = note.done.filter(x => x.id !== d.dataset.del); renderDone(); scheduleSave(); }
+});
+
+/* date picker */
+let dateFor = null;
+const dp = $('#datePicker');
+function openDatePicker(id, anchor) {
+  dateFor = id; const l = lineById(id); dp.value = l.created || todayISO();
+  const r = anchor.getBoundingClientRect(); dp.style.left = r.left + 'px'; dp.style.top = r.bottom + 'px';
+  try { dp.showPicker(); } catch { dp.focus(); dp.click(); }
+}
+dp.addEventListener('change', () => {
+  const l = dateFor && lineById(dateFor); if (!l || !dp.value) return;
+  pushHist(); l.created = dp.value; refreshRow(l.id); scheduleSave();
+});
+
+/* estimate editor */
+function editEst(id, anchor) {
+  const l = lineById(id); commitText(id);
+  const inp = el('input', 'est-in'); inp.value = l.est || ''; inp.placeholder = '2h / 30m';
+  anchor.replaceWith(inp); inp.focus(); inp.select();
+  let done = false;
+  const finish = ok => {
+    if (done) return; done = true;
+    if (ok) {
+      const v = inp.value.trim().replace(/^~/, '').replace(/\s+/g, '');
+      if (v !== (l.est || '')) { pushHist(); if (v) l.est = v; else delete l.est; scheduleSave(); }
+    }
+    refreshRow(id);
+  };
+  inp.addEventListener('keydown', ev => {
+    if (ev.key === 'Enter') { ev.preventDefault(); finish(true); focusLine(id); }
+    if (ev.key === 'Escape') { ev.preventDefault(); finish(false); focusLine(id); }
+  });
+  inp.addEventListener('blur', () => finish(true));
+}
+
+/* ---------------- drag & drop ---------------- */
+let drag = null;
+const dropLine = $('#dropLine');
+doc.addEventListener('pointerdown', e => {
+  const h = e.target.closest('.handle'); if (!h || e.button > 0) return;
+  e.preventDefault();
+  const row = h.closest('.row'); const id = row.dataset.id; commitText(id);
+  const i = idx(id); const end = blockEnd(i);
+  const ids = new Set(L().slice(i, end).map(l => l.id));
+  drag = { id, level: L()[i].level, ids, startY: e.clientY, moved: false, drop: null, pid: e.pointerId };
+  h.setPointerCapture(e.pointerId);
+});
+doc.addEventListener('pointermove', e => {
+  if (!drag) return;
+  if (!drag.moved) {
+    if (Math.abs(e.clientY - drag.startY) < 5) return;
+    drag.moved = true;
+    visibleRows().forEach(r => { if (drag.ids.has(r.dataset.id)) r.classList.add('dragging'); });
+  }
+  const sc = $('#scroller'); const sr = sc.getBoundingClientRect();
+  if (e.clientY < sr.top + 50) sc.scrollTop -= 14; else if (e.clientY > sr.bottom - 50) sc.scrollTop += 14;
+  computeDrop(e.clientY);
+});
+function computeDrop(y) {
+  const rows = visibleRows().filter(r => !drag.ids.has(r.dataset.id));
+  const isSec = drag.level === 0;
+  let beforeRow = null;
+  for (const r of rows) {
+    if (isSec && !r.classList.contains('section')) continue;
+    const b = r.getBoundingClientRect();
+    if (y < b.top + b.height / 2) { beforeRow = r; break; }
+  }
+  // previous visible row (not dragged) before the gap
+  let prevRow = null;
+  if (beforeRow) { const k = rows.indexOf(beforeRow); prevRow = rows[k - 1] || null; }
+  else prevRow = rows[rows.length - 1] || null;
+  const prevLv = prevRow ? lineById(prevRow.dataset.id).level : -1;
+  let level = isSec ? 0 : Math.max(1, Math.min(drag.level, prevLv + 1));
+  if (!isSec && prevLv < 0) level = 1;
+  drag.drop = { beforeId: beforeRow ? beforeRow.dataset.id : null, level };
+  const ref = beforeRow || prevRow; if (!ref) { dropLine.hidden = true; return; }
+  const rb = ref.getBoundingClientRect(); const pg = $('#page').getBoundingClientRect();
+  const yy = beforeRow ? rb.top - 1 : rb.bottom + 1;
+  const ind = Math.max(0, level - 1) * 26 + (level ? 36 : 0);
+  dropLine.hidden = false;
+  dropLine.style.top = yy + 'px';
+  dropLine.style.left = (pg.left + 28) + 'px';
+  dropLine.style.width = (pg.width - 56 - ind) + 'px';
+}
+function endDrag(apply) {
+  if (!drag) return;
+  const d = drag; drag = null; dropLine.hidden = true;
+  doc.querySelectorAll('.row.dragging').forEach(r => r.classList.remove('dragging'));
+  if (!apply || !d.moved || !d.drop) return;
+  pushHist();
+  const i = idx(d.id); const end = blockEnd(i);
+  const blk = L().splice(i, end - i);
+  let pos = d.drop.beforeId ? idx(d.drop.beforeId) : L().length;
+  if (pos < 0) pos = L().length;
+  const delta = d.drop.level - d.level;
+  blk.forEach(b => { b.level = Math.max(0, b.level + delta); });
+  L().splice(pos, 0, ...blk);
+  const p = L()[pos - 1]; if (p && p.collapsed && blk[0].level > p.level) p.collapsed = false;
+  render(); scheduleSave();
+}
+doc.addEventListener('pointerup', () => endDrag(true));
+doc.addEventListener('pointercancel', () => endDrag(false));
+window.addEventListener('keydown', e => { if (drag && e.key === 'Escape') endDrag(false); });
+
+/* ---------------- search (inside the note) ---------------- */
+let searchOpen = false, hits = [], hitIdx = -1, searchTimer = null;
+const norm = s => s.toLowerCase().replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+function openSearch() {
+  searchOpen = true; $('#searchBar').hidden = false;
+  const s = getSelection().toString().trim(); if (s && s.length < 60) $('#searchInput').value = s;
+  $('#searchInput').focus(); $('#searchInput').select(); runSearch(true);
+}
+function closeSearch() {
+  searchOpen = false; $('#searchBar').hidden = true; hits = []; hitIdx = -1;
+  if (window.CSS && CSS.highlights) { CSS.highlights.delete('sq'); CSS.highlights.delete('sqcur'); }
+}
+function runSearch(jump) {
+  const q = norm($('#searchInput').value.trim());
+  if (window.CSS && CSS.highlights) { CSS.highlights.delete('sq'); CSS.highlights.delete('sqcur'); }
+  hits = [];
+  if (!q) { $('#searchCount').textContent = ''; hitIdx = -1; return; }
+  // make sure matches inside folded lines / old days are visible
+  let changed = false; const A = L();
+  for (let i = 0; i < A.length; i++) if (norm(A[i].text).includes(q)) {
+    let lv = A[i].level;
+    for (let k = i - 1; k >= 0 && lv > 0; k--) if (A[k].level < lv) { if (A[k].collapsed) { A[k].collapsed = false; changed = true; } lv = A[k].level; }
+  }
+  if (changed) { const keep = focusedId(); render(); if (keep) focusLine(keep); return; }
+  for (const det of document.querySelectorAll('#doneLog details')) {
+    if ([...det.querySelectorAll('.text')].some(t => norm(t.textContent).includes(q))) det.open = true;
+  }
+  for (const t of document.querySelectorAll('#doc .text, #doneLog .text')) {
+    t.normalize(); const tn = t.firstChild; if (!tn) continue;
+    const s = norm(tn.textContent); let p = s.indexOf(q);
+    while (p !== -1) { const r = new Range(); r.setStart(tn, p); r.setEnd(tn, p + q.length); hits.push(r); p = s.indexOf(q, p + q.length); }
+  }
+  if (window.CSS && CSS.highlights && hits.length) CSS.highlights.set('sq', new Highlight(...hits));
+  if (jump || hitIdx >= hits.length || hitIdx < 0) hitIdx = hits.length ? 0 : -1;
+  showHit(jump);
+}
+function showHit(scroll) {
+  $('#searchCount').textContent = hits.length ? `${hitIdx + 1} / ${hits.length}` : 'مفيش';
+  if (window.CSS && CSS.highlights) CSS.highlights.delete('sqcur');
+  if (hitIdx < 0) return;
+  const r = hits[hitIdx];
+  if (window.CSS && CSS.highlights) CSS.highlights.set('sqcur', new Highlight(r));
+  if (scroll) { const elx = r.startContainer.parentElement; elx && elx.scrollIntoView({ block: 'center' }); }
+}
+function stepHit(d) { if (!hits.length) return; hitIdx = (hitIdx + d + hits.length) % hits.length; showHit(true); }
+$('#openSearch').onclick = openSearch;
+$('#searchClose').onclick = closeSearch;
+$('#searchNext').onclick = () => stepHit(1);
+$('#searchPrev').onclick = () => stepHit(-1);
+$('#searchInput').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => runSearch(true), 120); });
+$('#searchInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); stepHit(e.shiftKey ? -1 : 1); }
+  if (e.key === 'Escape') { e.preventDefault(); closeSearch(); }
+});
+
+/* ---------------- notes list / global search ---------------- */
+function noteText(n) { return n.lines.map(l => l.text).join('\n') + '\n' + n.done.flatMap(e => e.lines.map(l => l.text)).join('\n'); }
+function renderNoteList() {
+  const q = norm($('#globalSearch').value.trim());
+  const list = $('#noteList'); const frag = document.createDocumentFragment();
+  for (const n of S.notes) {
+    let count = null;
+    if (q) { const s = norm(n.title + '\n' + noteText(n)); let c = 0, p = s.indexOf(q); while (p !== -1) { c++; p = s.indexOf(q, p + q.length); } if (!c) continue; count = c; }
+    const it = el('div', 'note-item' + (n.id === note.id ? ' active' : '')); it.dataset.id = n.id;
+    it.append(el('span', 'nt', n.title || 'بدون عنوان'));
+    const open = n.lines.filter(l => l.level === 1 && l.text.trim()).length;
+    it.append(el('span', 'nc', q ? `${count} نتيجة` : String(open)));
+    it.title = q ? '' : `${open} مهمة مفتوحة`;
+    frag.append(it);
+  }
+  list.replaceChildren(frag);
+}
+$('#noteList').addEventListener('click', e => {
+  const it = e.target.closest('.note-item'); if (!it) return;
+  const q = $('#globalSearch').value.trim();
+  openNote(it.dataset.id);
+  if (q) { $('#searchInput').value = q; openSearch(); }
+  if (matchMedia('(max-width: 720px)').matches) $('#app').classList.add('side-closed');
+});
+$('#globalSearch').addEventListener('input', renderNoteList);
+$('#newNote').onclick = () => { const n = newNote('نوت جديدة'); S.notes.unshift(n); openNote(n.id); scheduleSave(); $('#noteTitle').focus(); $('#noteTitle').select(); };
+$('#toggleSide').onclick = () => { $('#app').classList.toggle('side-closed'); S.sideClosed = $('#app').classList.contains('side-closed'); scheduleSave(); };
+
+function openNote(id) {
+  if (saveTimer) saveNow();
+  note = S.notes.find(n => n.id === id) || S.notes[0];
+  S.active = note.id; hist = []; fut = [];
+  $('#noteTitle').value = note.title;
+  render(); renderNoteList();
+  if (searchOpen) runSearch(true);
+}
+$('#noteTitle').addEventListener('input', () => { note.title = $('#noteTitle').value; scheduleSave(); });
+$('#noteTitle').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const f = L()[0]; f && focusLine(f.id); } });
+$('#addSection').onclick = addSection;
+
+/* ---------------- text import / export ---------------- */
+function parseText(txt, baseLevel = 1) {
+  const out = []; const rawLines = txt.replace(/\r/g, '').split('\n');
+  const indents = [];
+  for (const raw of rawLines) {
+    if (!raw.trim()) continue;
+    const ws = raw.match(/^[\t ]*/)[0].replace(/\t/g, '    ').length;
+    let s = raw.trim();
+    const bullet = /^([-*•–—·]|\[[ xX✓]?\]|☐|☑|✅|✔|\d+[.)])\s*/.test(s);
+    s = s.replace(/^([-*•–—·]|\[[ xX✓]?\]|☐|☑|✅|✔)\s*/, '');
+    if (!s) continue;
+    // indentation depth relative to distinct indent widths seen so far
+    while (indents.length && indents[indents.length - 1] > ws) indents.pop();
+    if (!indents.length || indents[indents.length - 1] < ws) indents.push(ws);
+    const depth = indents.length - 1;
+    let level;
+    if (!bullet && depth === 0 && /[:：]\s*$/.test(s)) level = 0;
+    else level = baseLevel + depth;
+    const l = newLine(s, level); extractEst(l); out.push(l);
+  }
+  // sections inside a pasted block start a new top level; items after a section get at least level 1
+  let sawSection = false;
+  for (const l of out) { if (l.level === 0) sawSection = true; else if (sawSection && l.level < 1) l.level = 1; }
+  return out;
+}
+function noteToText(n) {
+  const lines = n.lines.filter(l => l.text.trim()).map(l => l.level === 0 ? (l.text) : '  '.repeat(l.level - 1) + '- ' + l.text + (l.est ? ` ~${l.est}` : ''));
+  const days = {}; for (const e of n.done) (days[e.date] ||= []).push(e);
+  for (const d of Object.keys(days).sort()) {
+    lines.push('', fmtLong(d) + ':');
+    for (const e of days[d]) e.lines.forEach((l, k) => lines.push('  '.repeat(l.level) + (k === 0 ? '✓ ' : '- ') + l.text));
+  }
+  return lines.join('\n');
+}
+
+/* ---------------- modal + menu ---------------- */
+function modal(title, bodyNode, okText = 'تمام', showCancel = true) {
+  return new Promise(res => {
+    $('#modalTitle').textContent = title; $('#modalBody').replaceChildren(bodyNode);
+    $('#modalOk').textContent = okText; $('#modalCancel').hidden = !showCancel; $('#modal').hidden = false;
+    const close = v => { $('#modal').hidden = true; $('#modalOk').onclick = $('#modalCancel').onclick = null; res(v); };
+    $('#modalOk').onclick = () => close(true); $('#modalCancel').onclick = () => close(false);
+    const ta = bodyNode.querySelector && bodyNode.querySelector('textarea'); (ta || $('#modalOk')).focus();
+  });
+}
+$('#menuBtn').onclick = e => { e.stopPropagation(); $('#menu').hidden = !$('#menu').hidden; };
+document.addEventListener('click', e => { if (!e.target.closest('.menu-wrap')) $('#menu').hidden = true; });
+$('#menu').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return; $('#menu').hidden = true;
+  const act = b.dataset.act;
+  if (act === 'import-text') {
+    const wrap = el('div');
+    wrap.append(el('p', null, 'الصق محتوى النوت من Google Keep (أو أي نص). السطر اللي آخره ":" ومن غير شرطة هيبقى قسم، والسطور اللي بشرطة هتبقى مهام، والمسافات في أول السطر هتبقى سطور تحت المهمة. اكتب ~2h آخر السطر عشان يتحط وقت.'));
+    const ta = el('textarea'); ta.placeholder = 'الاشتراكات:\n- راجع مقالات الهيلب سنتر ~2h\n- صلح مشكلة السورت ~30m\n\nكوليكشنز:\n- اجتماع يوم الأربعاء\n    - نقطة اتقالت\n    - نقطة تانية'; wrap.append(ta);
+    const where = el('label'); const cb = el('input'); cb.type = 'checkbox'; cb.checked = true; where.append(cb, document.createTextNode(' في نوت جديدة'));
+    wrap.append(where);
+    if (await modal('استيراد نص', wrap, 'استيراد')) {
+      const parsed = parseText(ta.value, 1); if (!parsed.length) return;
+      if (cb.checked) { const n = newNote('مستورد ' + fmtShort(todayISO())); n.lines = parsed; S.notes.unshift(n); openNote(n.id); }
+      else { pushHist(); if (L().length === 1 && !L()[0].text) note.lines = []; note.lines.push(...parsed); render(); }
+      scheduleSave();
+    }
+  }
+  if (act === 'copy-text') {
+    const txt = noteToText(note);
+    try { await navigator.clipboard.writeText(txt); toast('اتنسخت ✓'); }
+    catch { const ta = el('textarea'); ta.value = txt; await modal('انسخ النص', ta, 'قفل', false); }
+  }
+  if (act === 'export-json') {
+    const json = JSON.stringify(S, null, 1); const name = `daftar-backup-${todayISO()}.json`;
+    if (isElectron) { await window.api.exportFile(name, json); }
+    else { const a = el('a'); a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+  }
+  if (act === 'import-json') $('#fileInput').click();
+  if (act === 'open-data' && isElectron) window.api.openDataFolder();
+  if (act === 'shortcuts') showShortcuts();
+  if (act === 'delete-note') {
+    if (!(await modal('مسح النوت', el('p', null, `متأكد إنك عايز تمسح "${note.title}"؟ (فيه نسخ احتياطية يومية في فولدر البيانات)`), 'امسح'))) return;
+    S.notes = S.notes.filter(n => n.id !== note.id); if (!S.notes.length) S.notes.push(newNote());
+    openNote(S.notes[0].id); scheduleSave();
+  }
+});
+$('#fileInput').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    const data = JSON.parse(await f.text()); if (!data.notes) throw new Error('bad file');
+    if (!(await modal('استرجاع نسخة', el('p', null, `الملف فيه ${data.notes.length} نوت. هيتضافوا جنب النوتس الحالية.`), 'استرجاع'))) return;
+    const have = new Set(S.notes.map(n => n.id));
+    for (const n of data.notes) { if (have.has(n.id)) n.id = uid(); S.notes.push(n); }
+    renderNoteList(); scheduleSave(); toast('اترجعت ✓');
+  } catch { toast('الملف ده مش نسخة احتياطية سليمة'); }
+});
+function showShortcuts() {
+  const rows = [
+    ['Enter', 'سطر جديد'], ['Tab / Shift+Tab', 'دخّل السطر جوه / طلّعه برّه (السطر اللي في أول مستوى بيبقى قسم)'],
+    ['Ctrl+Enter', 'خلصت المهمة (تنزل في المُنجز بتاع النهارده)'], ['Alt+↑ / Alt+↓', 'طلّع / نزّل المهمة ومعاها اللي تحتها'],
+    ['Ctrl+.', 'افتح / اقفل اللي تحت السطر'], ['Ctrl+F', 'بحث في النوت'], ['Ctrl+Z / Ctrl+Y', 'تراجع / إعادة'],
+    ['# في أول السطر', 'حوّله لقسم'], ['~2h آخر السطر', 'الوقت المتوقع (h ساعات، m دقايق، d أيام)'],
+    ['⠿', 'اسحب من هنا عشان تنقل المهمة أو القسم'],
+  ];
+  const tb = el('table'); for (const [k, v] of rows) { const tr = el('tr'); const a = el('td'); a.append(el('kbd', null, k)); tr.append(a, el('td', null, v)); tb.append(tr); }
+  modal('اختصارات الكيبورد', tb, 'تمام', false);
+}
+let toastT;
+function toast(msg) {
+  let t = $('#toast'); if (!t) { t = el('div'); t.id = 'toast'; Object.assign(t.style, { position: 'fixed', bottom: '22px', left: '50%', transform: 'translateX(-50%)', background: '#222', color: '#fff', padding: '8px 16px', borderRadius: '8px', zIndex: 60, fontSize: '14px' }); document.body.append(t); }
+  t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 1800);
+}
+
+/* ---------------- global keys ---------------- */
+window.addEventListener('keydown', e => {
+  const mod = e.ctrlKey || e.metaKey; const k = e.key.toLowerCase();
+  if (!$('#modal').hidden) { if (e.key === 'Escape') $('#modalCancel').click(); return; }
+  if (mod && k === 'f') { e.preventDefault(); openSearch(); return; }
+  if (e.key === 'F3') { e.preventDefault(); if (!searchOpen) openSearch(); else stepHit(e.shiftKey ? -1 : 1); return; }
+  if (e.key === 'Escape' && searchOpen) { closeSearch(); return; }
+  const inDoc = e.target.closest && (e.target.closest('#doc') || e.target === document.body);
+  if (mod && k === 'z' && !e.shiftKey && inDoc) { e.preventDefault(); const id = focusedId(); if (id) commitText(id); undo(); return; }
+  if (mod && (k === 'y' || (k === 'z' && e.shiftKey)) && inDoc) { e.preventDefault(); redo(); return; }
+  if (mod && k === 's') { e.preventDefault(); saveNow(); return; }
+}, true);
+
+/* ---------------- day rollover ---------------- */
+function updateToday() { $('#today').textContent = fmtLong(curDay); }
+setInterval(() => { const t = todayISO(); if (t !== curDay) { curDay = t; updateToday(); renderDone(); } }, 30000);
+
+/* ---------------- boot ---------------- */
+(async function boot() {
+  let raw = null; try { raw = await store.load(); } catch (e) { console.error(e); }
+  try { S = raw ? JSON.parse(raw) : null; } catch { S = null; }
+  if (!S || !Array.isArray(S.notes) || !S.notes.length) S = { version: 1, notes: [newNote('شغل')], active: null };
+  for (const n of S.notes) { n.lines ||= [newLine()]; n.done ||= []; if (!n.lines.length) n.lines.push(newLine()); }
+  if (S.sideClosed || matchMedia('(max-width: 720px)').matches) $('#app').classList.add('side-closed');
+  updateToday();
+  openNote(S.active);
+  if (!raw) saveNow();
+  const first = L().find(l => !l.text) || L()[L().length - 1]; if (first) focusLine(first.id);
+})();
