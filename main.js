@@ -44,6 +44,8 @@ ipcMain.on('prefs', (_e, p) => {
   if (app.isPackaged) { try { app.setLoginItemSettings({ openAtLogin: !!prefs.openAtLogin, args: ['--hidden'] }); } catch { /* ignore */ } }
 });
 ipcMain.on('focus', showWin);
+ipcMain.handle('version', () => app.getVersion());
+ipcMain.on('open-url', (_e, url) => { if (/^https:\/\/(github\.com|objects\.githubusercontent\.com)\//.test(String(url))) shell.openExternal(url); });
 ipcMain.on('flash', () => { if (win && !win.isFocused()) win.flashFrame(true); });
 
 function writeAtomic(file, content) {

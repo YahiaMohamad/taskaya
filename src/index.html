@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https://api.github.com">
 <title>تاسكاية</title>
 <link rel="stylesheet" href="styles.css">
 </head>
@@ -34,6 +34,7 @@
           <button data-act="morning">☀️ ملخص النهارده</button>
           <button data-act="settings">⚙️ الإعدادات</button>
           <button data-act="shortcuts">⌨️ اختصارات الكيبورد</button>
+          <button data-act="update" class="electron-only">🔄 دوّر على تحديث</button>
           <hr>
           <button data-act="import-text">📥 استيراد نص (من Google Keep)</button>
           <button data-act="copy-text">📋 نسخ النوت كنص</button>
@@ -46,6 +47,22 @@
         </div>
       </div>
     </header>
+
+    <div id="updBar" hidden>
+      <span id="updText"></span>
+      <button id="updGo" class="btn primary">⬇️ نزّل التحديث</button>
+      <button id="updNotes" class="btn">إيه الجديد؟</button>
+      <button id="updClose" class="icon-btn" title="بعدين">✕</button>
+    </div>
+
+    <div id="selBar" hidden>
+      <span id="selCount"></span>
+      <button class="btn" data-sel="in" title="Tab">➡️ دخّلهم جوه</button>
+      <button class="btn" data-sel="out" title="Shift+Tab">⬅️ طلّعهم برّه</button>
+      <button class="btn" data-sel="done" title="Ctrl+Enter">✅ خلصوا</button>
+      <button class="btn" data-sel="del" title="Delete">🗑️ امسحهم</button>
+      <button class="icon-btn" data-sel="x" title="Esc">✕</button>
+    </div>
 
     <div id="searchBar" hidden>
       <input id="searchInput" type="search" placeholder="دوّر في النوت…" dir="auto">

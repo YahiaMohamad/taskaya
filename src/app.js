@@ -157,6 +157,11 @@ function sectionTotals() {
   return t;
 }
 
+function kidProgress(i) {
+  const A = L(); const lv = A[i].level; let dn = 0, tot = 0;
+  for (let k = i + 1; k < A.length && A[k].level > lv; k++) if (A[k].level === lv + 1) { tot++; if (A[k].doneAt) dn++; }
+  return [dn, tot];
+}
 function underDone(i) { let lv = L()[i].level; for (let k = i - 1; k >= 0 && lv > 1; k--) if (L()[k].level < lv) { if (L()[k].doneAt) return true; lv = L()[k].level; } return false; }
 function rowEl(l, i, kids, totals, inDone) {
   if (inDone === undefined) inDone = underDone(i);
@@ -164,8 +169,8 @@ function rowEl(l, i, kids, totals, inDone) {
   r.dataset.id = l.id; r.style.setProperty('--lv', l.level);
   const h = el('span', 'handle', '⠿'); h.title = 'اسحب عشان تنقل'; r.append(h);
   const f = el('span', 'fold', kids ? (l.collapsed ? '◂' : '▾') : ''); if (kids) f.title = l.collapsed ? 'افتح' : 'اقفل'; r.append(f);
-  if (l.level >= 1) { const b = el('span', 'box' + (l.level >= 2 ? ' bullet' : '')); b.title = l.doneAt ? 'رجّعها مش خالصة' : 'خلصت (Ctrl+Enter)'; r.append(b); }
-  const t = el('div', 'text'); t.contentEditable = 'plaintext-only'; t.spellcheck = false;
+  if (l.level >= 1) { const b = el('span', 'box' + (l.level >= 2 ? ' sub' : '')); b.title = l.doneAt ? 'رجّعها مش خالصة' : 'خلصت (Ctrl+Enter)'; r.append(b); }
+  const t = el('div', 'text'); t.contentEditable = 'plaintext-only'; t.spellcheck = false; t.dir = 'auto';
   t.dataset.ph = l.level === 0 ? 'اسم القسم…' : 'اكتب…'; t.textContent = l.text; r.append(t);
   const m = el('span', 'meta');
   if (l.level === 0) {
@@ -182,6 +187,11 @@ function rowEl(l, i, kids, totals, inDone) {
     if (isStale(l)) { const sx = el('span', 'stale', '🕰️'); sx.title = `بقالها ${ageDays(l.created)} يوم مفتوحة`; m.append(sx); }
     const d = el('span', 'date', fmtShort(l.created || todayISO())); d.title = 'تاريخ الطلب — اضغط للتعديل'; m.append(d);
   }
+  if (kids && l.level >= 1) {
+    const [dn, tot] = kidProgress(i);
+    if (tot) { const pg = el('span', 'prog' + (dn === tot ? ' full' : ''), `${dn}/${tot}`); pg.title = 'النقاط اللي خلصت تحت السطر ده'; m.prepend(pg); }
+  }
+  const del = el('span', 'del-line', '🗑️'); del.title = 'امسح السطر (Ctrl+Shift+K)'; m.append(del);
   r.append(m);
   return r;
 }
@@ -201,6 +211,7 @@ function render() {
     if (l.collapsed && kids) hideLv = l.level;
   }
   doc.replaceChildren(frag);
+  if (selected.size) paintSel();
   renderDone();
   if (searchOpen) runSearch(false);
 }
@@ -233,7 +244,7 @@ function renderDone() {
         const r = el('div', 'drow' + (k === 0 ? ' top' : '')); r.dataset.entry = e.id; r.style.setProperty('--lv', l.level);
         const b = el('span', 'box' + (k === 0 ? '' : ' bullet')); if (k === 0) { b.title = 'رجّعها للمهام'; b.dataset.restore = e.id; }
         r.append(b);
-        r.append(el('div', 'text', l.text));
+        { const dt = el('div', 'text', l.text); dt.dir = 'auto'; r.append(dt); }
         if (k === 0) {
           if (l.est) r.append(el('span', 'chip', l.est));
           const ctx = [e.secText, e.parentText].filter(Boolean).join(' › ');
@@ -249,6 +260,7 @@ function renderDone() {
 }
 
 /* ---------------- caret helpers ---------------- */
+const txtOf = t => t.textContent.replace(/\u200b/g, '');
 function textEl(id) { return doc.querySelector(`.row[data-id="${id}"] .text`); }
 function focusedId() { const a = document.activeElement; return a && a.classList.contains('text') && a.closest('.row') ? a.closest('.row').dataset.id : null; }
 function setCaret(t, off) {
@@ -283,7 +295,7 @@ function neighborRow(id, dir) {
 /* ---------------- editing operations ---------------- */
 function commitText(id) {
   const l = lineById(id); const t = textEl(id); if (!l || !t) return false;
-  l.text = t.textContent;
+  l.text = txtOf(t);
   if (l.level > 0 && extractEst(l)) { refreshRow(id); scheduleSave(); return true; }
   return false;
 }
@@ -291,7 +303,7 @@ function commitText(id) {
 function splitLine(i, t) {
   const l = L()[i];
   pushHist();
-  const off = caretOffset(t); const txt = t.textContent; l.text = txt;
+  const off = caretOffset(t); const txt = txtOf(t); l.text = txt;
   if (txt === '' && l.level > 1) { shiftBlock(i, -1); render(); focusLine(l.id, 0); scheduleSave(); return; }
   if (off === 0 && txt !== '') {
     const nl = newLine('', l.level === 0 ? 0 : l.level);
@@ -354,18 +366,61 @@ function deleteLine(i, focusPrev = true) {
   render(); if (focusPrev && prevId && lineById(prevId)) focusLine(prevId); else focusLine(L()[0].id);
 }
 
+/* When every point under a line is done, the line itself is done (and the other way round). */
+function syncParents(i) {
+  const A = L(); let changedTop = null;
+  let p = parentIndex(i);
+  while (p >= 0 && A[p].level >= 1) {
+    const [dn, tot] = kidProgress(p);
+    const all = tot > 0 && dn === tot;
+    if (all && !A[p].doneAt) { A[p].doneAt = curDay; A[p].doneTs = Date.now(); A[p].autoDone = true; changedTop = p; }
+    else if (!all && A[p].doneAt && A[p].autoDone) { delete A[p].doneAt; delete A[p].doneTs; delete A[p].autoDone; }
+    else break;
+    p = parentIndex(p);
+  }
+  return changedTop;
+}
+function setDone(i, done) {
+  const l = L()[i]; if (!l || l.level === 0) return;
+  if (done && !l.doneAt) { l.doneAt = curDay; l.doneTs = Date.now(); delete l.autoDone; }
+  if (!done && l.doneAt) { delete l.doneAt; delete l.doneTs; delete l.autoDone; }
+}
 function toggleDone(id) {
   const i = idx(id); if (i < 0) return; const l = L()[i]; if (l.level === 0) return;
   pushHist(); commitText(id);
-  if (l.doneAt) { delete l.doneAt; delete l.doneTs; render(); scheduleSave(); focusLine(id); return; }
-  l.doneAt = curDay; l.doneTs = Date.now();
+  if (l.doneAt) { setDone(i, false); syncParents(i); render(); scheduleSave(); focusLine(id); return; }
+  setDone(i, true);
+  const top = syncParents(i);
   if (S.settings.doneMode === 'move') {
-    const next = neighborRow(id, 1) || neighborRow(id, -1);
-    archiveAt(note, i);
+    const target = top != null ? top : i;
+    const tid = L()[target].id;
+    const next = neighborRowOutside(tid);
+    archiveAt(note, target);
     render(); scheduleSave(); if (next && lineById(next)) focusLine(next);
     return;
   }
   render(); scheduleSave(); focusLine(id);
+  if (top != null) toast('✅ كل النقاط خلصت، فالسطر اللي فوقهم اتعلّم عليه');
+}
+function neighborRowOutside(id) {
+  const i = idx(id); const e = blockEnd(i);
+  const ids = new Set(L().slice(i, e).map(x => x.id));
+  const rows = visibleRows(); const k = rows.findIndex(r => r.dataset.id === id);
+  for (let j = k + 1; j < rows.length; j++) if (!ids.has(rows[j].dataset.id)) return rows[j].dataset.id;
+  for (let j = k - 1; j >= 0; j--) if (!ids.has(rows[j].dataset.id)) return rows[j].dataset.id;
+  return null;
+}
+
+/* delete a line together with everything under it */
+function deleteBlock(id) {
+  const i = idx(id); if (i < 0) return;
+  commitText(id); pushHist();
+  const next = neighborRowOutside(id);
+  const e = blockEnd(i); const n = e - i;
+  L().splice(i, n); if (!L().length) L().push(newLine());
+  render(); scheduleSave();
+  if (next && lineById(next)) focusLine(next); else focusLine(L()[0].id);
+  toast(n > 1 ? `🗑️ اتمسح السطر و${n - 1} تحته` : '🗑️ اتمسح السطر', '↩️ رجّعه', undo);
 }
 
 /* At the start of a new day, lines checked on earlier days leave the list and go
@@ -429,7 +484,7 @@ doc.addEventListener('input', e => {
   // markdown-ish shortcuts at the start of a line
   if (l.level > 0 && /^#\s/.test(txt)) { l.text = txt.slice(2); l.level = 0; shiftKidsAfterConvert(id); render(); focusLine(id, 0); scheduleSave(); return; }
   if (l.level === 0 && /^[-*]\s/.test(txt)) { l.text = txt.slice(2); l.level = 1; render(); focusLine(id, 0); scheduleSave(); return; }
-  l.text = txt; scheduleSave();
+  l.text = txt.replace(/\u200b/g, ''); scheduleSave();
   if (searchOpen) clearTimeout(searchTimer), searchTimer = setTimeout(() => runSearch(false), 250);
 });
 function shiftKidsAfterConvert() { /* children keep their levels; they now sit under the new section */ }
@@ -438,7 +493,7 @@ doc.addEventListener('focusout', e => {
   const t = e.target.closest('.text'); if (!t) return;
   const row = t.closest('.row'); if (!row) return;
   const id = row.dataset.id; const l = lineById(id); if (!l) return;
-  l.text = t.textContent;
+  l.text = txtOf(t);
   if (l.level > 0 && extractEst(l)) { setTimeout(() => refreshRow(id), 0); scheduleSave(); }
 });
 
@@ -449,7 +504,13 @@ doc.addEventListener('keydown', e => {
   const sel = getSelection(); const collapsed = sel.rangeCount && sel.getRangeAt(0).collapsed;
 
   if (k === 'Enter' && mod) { e.preventDefault(); toggleDone(id); return; }
+  if (k === 'Enter' && e.shiftKey) { e.preventDefault(); insertNewlineAtCaret(t); return; }
   if (k === 'Enter') { e.preventDefault(); splitLine(i, t); return; }
+  if (mod && e.shiftKey && (k === 'K' || k === 'k' || e.code === 'KeyK')) { e.preventDefault(); deleteBlock(id); return; }
+  if (e.shiftKey && !mod && !e.altKey && (k === 'ArrowUp' || k === 'ArrowDown') && caretEdge(t, k === 'ArrowUp') && (k === 'ArrowUp' ? caretOffset(t) === 0 : caretOffset(t) === t.textContent.length)) {
+    const nb = neighborRow(id, k === 'ArrowUp' ? -1 : 1); if (!nb) return;
+    e.preventDefault(); commitText(id); selAnchor = id; selectRange(id, nb); return;
+  }
   if (k === 'Tab') { e.preventDefault(); e.shiftKey ? outdent(i) : indent(i); return; }
   if (e.altKey && (k === 'ArrowUp' || k === 'ArrowDown')) { e.preventDefault(); moveBlock(i, k === 'ArrowUp' ? -1 : 1); return; }
   if (mod && e.shiftKey && (k === 'ArrowUp' || k === 'ArrowDown')) { e.preventDefault(); moveBlock(i, k === 'ArrowUp' ? -1 : 1); return; }
@@ -462,14 +523,14 @@ doc.addEventListener('keydown', e => {
     if (l.level > 1) { e.preventDefault(); outdent(i); return; }
     const pid = neighborRow(id, -1); if (!pid) return;
     e.preventDefault(); pushHist();
-    const p = lineById(pid); const pl = p.text.length; p.text += t.textContent;
+    const p = lineById(pid); const pl = p.text.length; p.text += txtOf(t);
     if (!p.est && l.est) p.est = l.est;
     L().splice(i, 1); render(); focusLine(pid, pl); scheduleSave(); return;
   }
   if (k === 'Delete' && collapsed && caretOffset(t) === t.textContent.length) {
     const nid = neighborRow(id, 1); if (!nid) return;
     e.preventDefault(); pushHist();
-    const n = lineById(nid); const off = t.textContent.length; l.text = t.textContent + n.text;
+    const n = lineById(nid); const off = t.textContent.length; l.text = txtOf(t) + n.text;
     L().splice(idx(nid), 1); render(); focusLine(id, off); scheduleSave(); return;
   }
   if (k === 'ArrowUp' && !e.shiftKey && caretEdge(t, true)) { const p = neighborRow(id, -1); if (p) { e.preventDefault(); focusLine(p, Math.min(caretOffset(t), lineById(p).text.length)); } return; }
@@ -497,8 +558,16 @@ function toggleFold(id) {
   commitText(id); L()[i].collapsed = !L()[i].collapsed; render(); scheduleSave(); focusLine(id);
 }
 
+doc.addEventListener('mousedown', e => {
+  const row = e.target.closest('.row'); if (!row || !e.shiftKey) return;
+  const from = selAnchor || focusedId(); if (!from || from === row.dataset.id) return;
+  e.preventDefault(); commitText(from); selAnchor = from; selectRange(from, row.dataset.id);
+});
 doc.addEventListener('click', e => {
   const row = e.target.closest('.row'); if (!row) return; const id = row.dataset.id;
+  if (e.shiftKey) return;
+  if (selected.size) clearSel();
+  if (e.target.closest('.del-line')) { deleteBlock(id); return; }
   if (e.target.closest('.fold')) { toggleFold(id); return; }
   if (e.target.closest('.box')) { toggleDone(id); return; }
   if (e.target.closest('.date')) { openDatePicker(id, e.target.closest('.date')); return; }
@@ -744,7 +813,7 @@ function parseText(txt, baseLevel = 1) {
   return out;
 }
 function noteToText(n) {
-  const lines = n.lines.filter(l => l.text.trim()).map(l => l.level === 0 ? (l.text) : '  '.repeat(l.level - 1) + (l.doneAt ? '✓ ' : '- ') + l.text + (l.est ? ` ~${l.est}` : ''));
+  const lines = n.lines.filter(l => l.text.trim()).map(l => l.level === 0 ? (l.text) : '  '.repeat(l.level - 1) + (l.doneAt ? '✓ ' : '- ') + l.text.replace(/\n/g, '\n' + '  '.repeat(l.level)) + (l.est ? ` ~${l.est}` : ''));
   const days = {}; for (const e of n.done) (days[e.date] ||= []).push(e);
   for (const d of Object.keys(days).sort()) {
     lines.push('', fmtLong(d) + ':');
@@ -796,6 +865,7 @@ $('#menu').addEventListener('click', async e => {
   if (act === 'shortcuts') showShortcuts();
   if (act === 'settings') openSettings();
   if (act === 'morning') showMorning();
+  if (act === 'update') checkUpdate(true);
   if (act === 'export-txt') {
     const txt = noteToText(note); const name = `${(note.title || 'note').replace(/[\\/:*?"<>|]/g, '_')}-${todayISO()}.txt`;
     if (isElectron) await window.api.exportFile(name, txt);
@@ -824,15 +894,19 @@ function showShortcuts() {
     ['Ctrl+.', 'افتح / اقفل اللي تحت السطر'], ['Ctrl+F', 'بحث في النوت'], ['Ctrl+Z / Ctrl+Y', 'تراجع / إعادة'],
     ['# في أول السطر', 'حوّله لقسم'], ['~2h آخر السطر', 'الوقت المتوقع (h ساعات، m دقايق، d أيام)'],
     ['@14:00 أو @3pm آخر السطر', 'تذكير (ودوس 🔔 للتكرار)'], ['Ctrl+Alt+N من أي مكان', 'مهمة جديدة بسرعة (من الإعدادات)'],
+    ['Shift+Enter', 'سطر تاني جوه نفس المهمة'], ['Ctrl+Shift+K أو 🗑️', 'امسح السطر واللي تحته (وCtrl+Z يرجعه)'],
+    ['Shift+Click أو Shift+↑/↓', 'حدد كذا سطر، وبعدين Tab يدخّلهم كلهم تحت السطر اللي فوقهم'],
     ['⠿', 'اسحب من هنا عشان تنقل المهمة أو القسم'],
   ];
   const tb = el('table'); for (const [k, v] of rows) { const tr = el('tr'); const a = el('td'); a.append(el('kbd', null, k)); tr.append(a, el('td', null, v)); tb.append(tr); }
   modal('⌨️ اختصارات الكيبورد', tb, 'تمام', false);
 }
 let toastT;
-function toast(msg) {
-  let t = $('#toast'); if (!t) { t = el('div'); t.id = 'toast'; Object.assign(t.style, { position: 'fixed', bottom: '22px', left: '50%', transform: 'translateX(-50%)', background: '#222', color: '#fff', padding: '8px 16px', borderRadius: '8px', zIndex: 60, fontSize: '14px' }); document.body.append(t); }
-  t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 1800);
+function toast(msg, actLabel, actFn) {
+  let t = $('#toast'); if (!t) { t = el('div'); t.id = 'toast'; document.body.append(t); }
+  t.replaceChildren(el('span', null, msg));
+  if (actLabel) { const b = el('button', 'toast-act', actLabel); b.onclick = () => { t.hidden = true; actFn(); }; t.append(b); }
+  t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, actLabel ? 6000 : 1800);
 }
 
 /* ---------------- reminders ---------------- */
@@ -1070,6 +1144,105 @@ function openSettings() {
 $('#openSettings').onclick = openSettings;
 if (isElectron && window.api.onQuickKeyFailed) window.api.onQuickKeyFailed(k => toast(`⚠️ الاختصار ${k.replace('CommandOrControl', 'Ctrl')} مستخدم في برنامج تاني — غيّره من الإعدادات`));
 
+/* ---------------- multi-line selection ---------------- */
+let selected = new Set(), selAnchor = null;
+function selectRange(a, b) {
+  const rows = visibleRows().map(r => r.dataset.id);
+  let i = rows.indexOf(a), j = rows.indexOf(b); if (i < 0 || j < 0) return;
+  if (i > j) [i, j] = [j, i];
+  selected = new Set(rows.slice(i, j + 1)); selFocus = b;
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  getSelection().removeAllRanges();
+  paintSel();
+}
+let selFocus = null;
+function paintSel() {
+  doc.querySelectorAll('.row.sel').forEach(r => r.classList.remove('sel'));
+  for (const id of selected) doc.querySelector(`.row[data-id="${id}"]`)?.classList.add('sel');
+  const n = selected.size;
+  $('#selBar').hidden = !n; if (n) $('#selCount').textContent = `${n} سطر متحدد`;
+}
+function clearSel() { selected = new Set(); selAnchor = null; selFocus = null; paintSel(); }
+function selOrdered() { return L().filter(l => selected.has(l.id)); }
+function selShift(d) {
+  pushHist(); const A = L();
+  for (const l of selOrdered()) {
+    const i = A.indexOf(l);
+    if (d > 0) { if (i === 0 || l.level + 1 > A[i - 1].level + 1) continue; if (A[i - 1].collapsed) A[i - 1].collapsed = false; }
+    if (d < 0 && l.level === 0) continue;
+    const e = blockEnd(i);
+    l.level += d;
+    for (let k = i + 1; k < e; k++) if (!selected.has(A[k].id)) A[k].level = Math.max(0, A[k].level + d);
+  }
+  render(); paintSel(); scheduleSave();
+}
+function selDelete() {
+  pushHist(); const A = L(); const kill = new Set();
+  for (const l of selOrdered()) { const i = A.indexOf(l); const e = blockEnd(i); for (let k = i; k < e; k++) kill.add(A[k].id); }
+  const n = kill.size;
+  note.lines = A.filter(l => !kill.has(l.id)); if (!note.lines.length) note.lines.push(newLine());
+  clearSel(); render(); scheduleSave();
+  toast(`🗑️ اتمسح ${n} سطر`, '↩️ رجّعهم', undo);
+}
+function selDone() {
+  pushHist(); const list = selOrdered().filter(l => l.level > 0);
+  const make = list.some(l => !l.doneAt);
+  for (const l of list) setDone(L().indexOf(l), make);
+  for (const l of list) syncParents(L().indexOf(l));
+  if (S.settings.doneMode === 'move' && make) { let m = true; while (m) { m = false; for (let i = 0; i < L().length; i++) if (L()[i].level > 0 && L()[i].doneAt && L()[i].doneAt === curDay && list.includes(L()[i])) { archiveAt(note, i); m = true; break; } } }
+  clearSel(); render(); scheduleSave();
+}
+window.addEventListener('keydown', e => {
+  if (!selected.size || !$('#modal').hidden) return;
+  const k = e.key; const mod = e.ctrlKey || e.metaKey;
+  if (k === 'Escape') { e.preventDefault(); clearSel(); return; }
+  if (k === 'Tab') { e.preventDefault(); selShift(e.shiftKey ? -1 : 1); return; }
+  if (k === 'Delete' || k === 'Backspace' || (mod && e.shiftKey && e.code === 'KeyK')) { e.preventDefault(); selDelete(); return; }
+  if (k === 'Enter' && mod) { e.preventDefault(); selDone(); return; }
+  if (e.shiftKey && (k === 'ArrowUp' || k === 'ArrowDown')) {
+    e.preventDefault(); const nb = neighborRow(selFocus, k === 'ArrowUp' ? -1 : 1); if (nb) selectRange(selAnchor, nb); return;
+  }
+  if (k === 'ArrowUp' || k === 'ArrowDown' || k === 'Enter') { e.preventDefault(); const f = selFocus; clearSel(); focusLine(f); return; }
+  if (mod && (e.code === 'KeyZ' || e.code === 'KeyY')) { clearSel(); return; }
+  if (!mod && k.length === 1) { e.preventDefault(); }
+}, true);
+document.addEventListener('mousedown', e => { if (selected.size && !e.target.closest('.row') && !e.target.closest('#selBar')) clearSel(); });
+$('#selBar').addEventListener('click', e => {
+  const a = e.target.closest('[data-sel]')?.dataset.sel; if (!a) return;
+  if (a === 'in') selShift(1); if (a === 'out') selShift(-1); if (a === 'done') selDone(); if (a === 'del') selDelete(); if (a === 'x') clearSel();
+});
+
+function insertNewlineAtCaret(t) {
+  const off = caretOffset(t); const txt = t.textContent;
+  const id = t.closest('.row').dataset.id; pushHistText(id);
+  // a lone trailing "\n" is invisible in pre-wrap, so keep a zero-width placeholder after it
+  const nt = txt.slice(0, off) + '\n' + txt.slice(off);
+  t.textContent = nt.endsWith('\n') ? nt + '\u200b' : nt;
+  lineById(id).text = t.textContent.replace(/\u200b/g, '');
+  setCaret(t, off + 1); scheduleSave();
+}
+
+/* ---------------- update check ---------------- */
+function verNum(v) { return String(v || '').replace(/^v/, '').split('.').map(n => parseInt(n, 10) || 0); }
+function newer(a, b) { const x = verNum(a), y = verNum(b); for (let i = 0; i < 3; i++) { if ((x[i] || 0) > (y[i] || 0)) return true; if ((x[i] || 0) < (y[i] || 0)) return false; } return false; }
+async function checkUpdate(manual) {
+  if (!isElectron) { if (manual) toast('التحديثات بتشتغل في نسخة الويندوز بس'); return; }
+  try {
+    const cur = await window.api.version();
+    const r = await fetch('https://api.github.com/repos/YahiaMohamad/taskaya/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
+    if (!r.ok) throw new Error(r.status);
+    const rel = await r.json();
+    if (newer(rel.tag_name, cur)) {
+      const setup = (rel.assets || []).find(a => /Setup/i.test(a.name));
+      $('#updText').textContent = `🎉 فيه إصدار جديد ${rel.tag_name} (انت على v${cur})`;
+      $('#updGo').onclick = () => window.api.openUrl(setup ? setup.browser_download_url : rel.html_url);
+      $('#updNotes').onclick = () => window.api.openUrl(rel.html_url);
+      $('#updBar').hidden = false;
+    } else if (manual) toast(`✅ انت على آخر إصدار (v${cur})`);
+  } catch { if (manual) toast('⚠️ مقدرتش أوصل لـ GitHub دلوقتي'); }
+}
+$('#updClose').onclick = () => { $('#updBar').hidden = true; };
+
 /* ---------------- global keys ---------------- */
 window.addEventListener('keydown', e => {
   const mod = e.ctrlKey || e.metaKey; const k = e.key.toLowerCase();
@@ -1109,6 +1282,7 @@ setInterval(() => {
   if (rolled) saveNow();
   checkReminders(true);
   setTimeout(maybeMorning, 600);
+  setTimeout(() => checkUpdate(false), 4000);
   if (!raw) { S.lastMorning = curDay; saveNow(); }
   const first = L().find(l => !l.text) || L()[L().length - 1]; if (first) focusLine(first.id);
 })();

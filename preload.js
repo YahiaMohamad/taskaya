@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('api', {
   setPrefs: prefs => ipcRenderer.send('prefs', prefs),
   focus: () => ipcRenderer.send('focus'),
   flash: () => ipcRenderer.send('flash'),
+  version: () => ipcRenderer.invoke('version'),
+  openUrl: url => ipcRenderer.send('open-url', url),
   onQuickAdd: cb => ipcRenderer.on('quick-add', () => cb()),
   onQuickKeyFailed: cb => ipcRenderer.on('quick-key-failed', (_e, k) => cb(k))
 });
