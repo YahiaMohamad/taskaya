@@ -160,6 +160,8 @@ function sectionTotals() {
 function kidProgress(i) {
   const A = L(); const lv = A[i].level; let dn = 0, tot = 0;
   for (let k = i + 1; k < A.length && A[k].level > lv; k++) if (A[k].level === lv + 1) { tot++; if (A[k].doneAt) dn++; }
+  // points that were finished on earlier days and already moved down still count
+  if (tot || note.done.length) { const pid = A[i].id; for (const e of note.done) if (e.parentId === pid) { tot++; dn++; } }
   return [dn, tot];
 }
 function underDone(i) { let lv = L()[i].level; for (let k = i - 1; k >= 0 && lv > 1; k--) if (L()[k].level < lv) { if (L()[k].doneAt) return true; lv = L()[k].level; } return false; }
@@ -171,7 +173,7 @@ function rowEl(l, i, kids, totals, inDone) {
   const f = el('span', 'fold', kids ? (l.collapsed ? '◂' : '▾') : ''); if (kids) f.title = l.collapsed ? 'افتح' : 'اقفل'; r.append(f);
   if (l.level >= 1) { const b = el('span', 'box' + (l.level >= 2 ? ' sub' : '')); b.title = l.doneAt ? 'رجّعها مش خالصة' : 'خلصت (Ctrl+Enter)'; r.append(b); }
   const t = el('div', 'text'); t.contentEditable = 'plaintext-only'; t.spellcheck = false; t.dir = 'auto';
-  t.dataset.ph = l.level === 0 ? 'اسم القسم…' : 'اكتب…'; t.textContent = l.text; r.append(t);
+  t.dataset.ph = l.level === 0 ? 'اسم القسم…' : 'اكتب…   (Tab = تحت اللي فوقه)'; t.textContent = l.text; r.append(t);
   const m = el('span', 'meta');
   if (l.level === 0) {
     const tot = totals && totals[l.id]; if (tot) { const p = el('span', 'total', fmtMin(tot)); p.title = 'مجموع الوقت المتبقي في القسم'; m.append(p); }
@@ -191,6 +193,7 @@ function rowEl(l, i, kids, totals, inDone) {
     const [dn, tot] = kidProgress(i);
     if (tot) { const pg = el('span', 'prog' + (dn === tot ? ' full' : ''), `${dn}/${tot}`); pg.title = 'النقاط اللي خلصت تحت السطر ده'; m.prepend(pg); }
   }
+  const sub = el('span', 'add-sub', '↳ نقطة'); sub.title = 'زوّد نقطة تحت السطر ده (أو Tab على السطر اللي تحته)'; m.append(sub);
   const del = el('span', 'del-line', '🗑️'); del.title = 'امسح السطر (Ctrl+Shift+K)'; m.append(del);
   r.append(m);
   return r;
@@ -239,20 +242,36 @@ function renderDone() {
     const sum = el('summary', null, (day === curDay ? 'النهارده · ' : '') + fmtLong(day));
     sum.append(el('span', 'cnt', `(${byDay[day].length})`));
     det.append(sum);
-    for (const e of byDay[day].sort((a, b) => a.at - b.at)) {
-      e.lines.forEach((l, k) => {
-        const r = el('div', 'drow' + (k === 0 ? ' top' : '')); r.dataset.entry = e.id; r.style.setProperty('--lv', l.level);
-        const b = el('span', 'box' + (k === 0 ? '' : ' bullet')); if (k === 0) { b.title = 'رجّعها للمهام'; b.dataset.restore = e.id; }
-        r.append(b);
-        { const dt = el('div', 'text', l.text); dt.dir = 'auto'; r.append(dt); }
-        if (k === 0) {
-          if (l.est) r.append(el('span', 'chip', l.est));
-          const ctx = [e.secText, e.parentText].filter(Boolean).join(' › ');
-          if (ctx) r.append(el('span', 'chip', ctx.replace(/[:：]\s*$/, '')));
-          const del = el('button', 'del', '✕'); del.title = 'امسحها من السجل'; del.dataset.del = e.id; r.append(del);
+    // group the day's tasks under their sections, in the same order as the list up top
+    const secOrder = new Map(); L().forEach((l, i) => { if (l.level === 0) secOrder.set(l.id, i); });
+    const groups = new Map();
+    byDay[day].forEach((e, n) => {
+      const key = e.secId || ('t:' + (e.secText || ''));
+      if (!groups.has(key)) groups.set(key, { secText: e.secText, pos: secOrder.has(e.secId) ? secOrder.get(e.secId) : 1e9 + n, items: [] });
+      groups.get(key).items.push(e);
+    });
+    for (const g of [...groups.values()].sort((x, y) => x.pos - y.pos)) {
+      if (g.secText) { const h = el('div', 'dsec'); const ht = el('div', 'text', g.secText); ht.dir = 'auto'; h.append(ht); det.append(h); }
+      let lastParent = null;
+      for (const e of g.items) {
+        const shift = e.parentText ? 1 : 0;
+        if (e.parentText && e.parentText !== lastParent) {
+          const pr = el('div', 'drow dparent'); pr.style.setProperty('--lv', 0);
+          pr.append(el('span', 'box bullet')); const pt = el('div', 'text', e.parentText); pt.dir = 'auto'; pr.append(pt); det.append(pr);
         }
-        det.append(r);
-      });
+        lastParent = e.parentText || null;
+        e.lines.forEach((l, k) => {
+          const r = el('div', 'drow' + (k === 0 ? ' top' : '')); r.dataset.entry = e.id; r.style.setProperty('--lv', l.level + shift);
+          const bx = el('span', 'box' + (k === 0 ? '' : ' bullet')); if (k === 0) { bx.title = 'رجّعها للمهام'; bx.dataset.restore = e.id; }
+          r.append(bx);
+          { const dt = el('div', 'text', l.text); dt.dir = 'auto'; r.append(dt); }
+          if (k === 0) {
+            if (l.est) r.append(el('span', 'chip', l.est));
+            const del = el('button', 'del', '✕'); del.title = 'امسحها من السجل'; del.dataset.del = e.id; r.append(del);
+          }
+          det.append(r);
+        });
+      }
     }
     frag.append(det);
   }
@@ -312,7 +331,8 @@ function splitLine(i, t) {
   const before = txt.slice(0, off), after = txt.slice(off);
   l.text = before; extractEst(l);
   let pos, level;
-  if (hasKids(i) && !l.collapsed) { pos = i + 1; level = l.level + 1; }
+  if (l.level >= 1 && after === '' && /[:：]\s*$/.test(before) && !hasKids(i)) { pos = i + 1; level = l.level + 1; }
+  else if (hasKids(i) && !l.collapsed) { pos = i + 1; level = l.level + 1; }
   else { pos = blockEnd(i); level = l.level === 0 ? 1 : l.level; }
   const nl = newLine(after, level);
   L().splice(pos, 0, nl); render(); focusLine(nl.id, 0); scheduleSave();
@@ -411,6 +431,13 @@ function neighborRowOutside(id) {
   return null;
 }
 
+function addSub(id) {
+  const i = idx(id); if (i < 0) return; commitText(id); pushHist();
+  const l = L()[i]; l.collapsed = false;
+  const nl = newLine('', l.level + 1); L().splice(blockEnd(i), 0, nl);
+  render(); focusLine(nl.id); scheduleSave();
+}
+
 /* delete a line together with everything under it */
 function deleteBlock(id) {
   const i = idx(id); if (i < 0) return;
@@ -432,7 +459,7 @@ function archiveAt(n, i) {
   for (let k = i - 1; k >= 0; k--) { if (!parent && A[k].level < l.level && A[k].level > 0) parent = A[k]; if (A[k].level === 0) { sec = A[k]; break; } }
   const base = l.level;
   const blk = A.splice(i, e - i).map(b => { const c = { ...b, level: b.level - base }; delete c.collapsed; delete c.doneAt; delete c.doneTs; return c; });
-  n.done.push({ id: uid(), date: l.doneAt, at: l.doneTs || 0, secId: sec?.id || null, secText: sec?.text || '', parentText: parent?.text || '', lines: blk });
+  n.done.push({ id: uid(), date: l.doneAt, at: l.doneTs || 0, secId: sec?.id || null, secText: sec?.text || '', parentId: parent?.id || null, parentText: parent?.text || '', lines: blk });
   if (!A.length) A.push(newLine());
 }
 function archiveFinished(n) {
@@ -568,6 +595,7 @@ doc.addEventListener('click', e => {
   if (e.shiftKey) return;
   if (selected.size) clearSel();
   if (e.target.closest('.del-line')) { deleteBlock(id); return; }
+  if (e.target.closest('.add-sub')) { addSub(id); return; }
   if (e.target.closest('.fold')) { toggleFold(id); return; }
   if (e.target.closest('.box')) { toggleDone(id); return; }
   if (e.target.closest('.date')) { openDatePicker(id, e.target.closest('.date')); return; }
@@ -894,7 +922,7 @@ function showShortcuts() {
     ['Ctrl+.', 'افتح / اقفل اللي تحت السطر'], ['Ctrl+F', 'بحث في النوت'], ['Ctrl+Z / Ctrl+Y', 'تراجع / إعادة'],
     ['# في أول السطر', 'حوّله لقسم'], ['~2h آخر السطر', 'الوقت المتوقع (h ساعات، m دقايق، d أيام)'],
     ['@14:00 أو @3pm آخر السطر', 'تذكير (ودوس 🔔 للتكرار)'], ['Ctrl+Alt+N من أي مكان', 'مهمة جديدة بسرعة (من الإعدادات)'],
-    ['Shift+Enter', 'سطر تاني جوه نفس المهمة'], ['Ctrl+Shift+K أو 🗑️', 'امسح السطر واللي تحته (وCtrl+Z يرجعه)'],
+    ['Shift+Enter', 'سطر تاني جوه نفس المهمة'], ['سطر آخره : وبعدين Enter', 'السطر الجديد بينزل تحته على طول (زي: اجتماع يوم التلات:)'], ['↳ نقطة', 'زرار بيظهر جنب السطر يزوّد نقطة تحته'], ['Ctrl+Shift+K أو 🗑️', 'امسح السطر واللي تحته (وCtrl+Z يرجعه)'],
     ['Shift+Click أو Shift+↑/↓', 'حدد كذا سطر، وبعدين Tab يدخّلهم كلهم تحت السطر اللي فوقهم'],
     ['⠿', 'اسحب من هنا عشان تنقل المهمة أو القسم'],
   ];

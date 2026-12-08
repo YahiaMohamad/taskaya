@@ -245,3 +245,14 @@ body[data-date="never"] .date { display: none; }
 #toast[hidden] { display: none; }
 .toast-act { background: none; border: 1px solid #666; color: #fff; border-radius: 6px; padding: 2px 10px; font-size: 13px; }
 .toast-act:hover { background: #333; }
+
+/* done log: section headings inside each day */
+.dsec { padding: 10px 0 2px; display: flex; }
+.dsec:first-of-type { padding-top: 4px; }
+.dsec .text { font-weight: 700; font-size: 1.05em; color: var(--sec); opacity: .8; }
+.drow.dparent .text { color: var(--muted); }
+.drow .text { flex: 0 1 auto; }
+
+.add-sub { opacity: 0; cursor: pointer; font-size: 11.5px; color: var(--accent); padding: 1px 6px; border-radius: 999px; white-space: nowrap; }
+.row:hover .add-sub, .row:focus-within .add-sub { opacity: .8; }
+.add-sub:hover { opacity: 1 !important; background: var(--accent-soft); }
