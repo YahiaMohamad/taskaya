@@ -4,79 +4,80 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https://api.github.com">
-<title>تاسكاية</title>
+<title>Taskaya</title>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <div id="app">
   <aside id="sidebar">
     <div class="side-head">
-      <span class="brand">تاسكاية</span>
-      <button id="newNote" class="icon-btn" title="نوت جديدة (شغل، حياة، أي حاجة)">＋</button>
+      <span class="brand"><img src="icon.png" alt=""><span data-i18n="appName">تاسكاية</span></span>
+      <button id="newNote" class="icon-btn" data-i18n-title="newNoteTip">＋</button>
     </div>
-    <input id="globalSearch" class="side-search" type="search" placeholder="بحث في كل النوتس…">
+    <input id="globalSearch" class="side-search" type="search" data-i18n-ph="searchAll">
     <div id="noteList"></div>
     <div class="side-foot">
-      <span id="saveState">محفوظ</span>
+      <span id="saveState"></span>
     </div>
   </aside>
 
   <main id="main">
     <header id="topbar">
-      <button id="toggleSide" class="icon-btn" title="القائمة">☰</button>
+      <button id="toggleSide" class="icon-btn" data-i18n-title="menu">☰</button>
       <input id="noteTitle" dir="auto" spellcheck="false">
-      <button id="addSection" class="btn" title="قسم جديد">＋ قسم</button>
-      <button id="openSearch" class="icon-btn" title="بحث في النوت (Ctrl+F)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button>
-      <button id="openSettings" class="icon-btn" title="الإعدادات"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+      <button id="addSection" class="btn" data-i18n-title="newSectionTip" data-i18n="newSectionBtn"></button>
+      <button id="openSearch" class="icon-btn" data-i18n-title="searchNoteTip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button>
+      <button id="openSettings" class="icon-btn" data-i18n-title="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
       <div class="menu-wrap">
-        <button id="menuBtn" class="icon-btn" title="المزيد">⋯</button>
+        <button id="menuBtn" class="icon-btn" data-i18n-title="more">⋯</button>
         <div id="menu" hidden>
-          <button data-act="morning">☀️ ملخص النهارده</button>
-          <button data-act="settings">⚙️ الإعدادات</button>
-          <button data-act="shortcuts">⌨️ اختصارات الكيبورد</button>
-          <button data-act="update" class="electron-only">🔄 دوّر على تحديث</button>
+          <button data-act="morning" data-i18n="mMorning"></button>
+          <button data-act="settings" data-i18n="mSettings"></button>
+          <button data-act="shortcuts" data-i18n="mShortcuts"></button>
+          <button data-act="update" class="electron-only" data-i18n="mUpdate"></button>
           <hr>
-          <button data-act="import-text">📥 استيراد نص (من Google Keep)</button>
-          <button data-act="copy-text">📋 نسخ النوت كنص</button>
-          <button data-act="export-txt">📤 تصدير النوت كملف نصي</button>
-          <button data-act="export-json">💾 نسخة احتياطية لكل النوتس</button>
-          <button data-act="import-json">♻️ استرجاع نسخة احتياطية</button>
-          <button data-act="open-data" class="electron-only">📂 فولدر البيانات</button>
+          <button data-act="import-text" data-i18n="mImportText"></button>
+          <button data-act="copy-text" data-i18n="mCopyText"></button>
+          <button data-act="export-txt" data-i18n="mExportTxt"></button>
+          <button data-act="export-json" data-i18n="mExportJson"></button>
+          <button data-act="import-json" data-i18n="mImportJson"></button>
+          <button data-act="open-data" class="electron-only" data-i18n="mOpenData"></button>
           <hr>
-          <button data-act="delete-note" class="danger">🗑️ مسح النوت دي</button>
+          <button data-act="delete-note" class="danger" data-i18n="mDeleteNote"></button>
         </div>
       </div>
     </header>
 
     <div id="updBar" hidden>
       <span id="updText"></span>
-      <button id="updGo" class="btn primary">⬇️ نزّل التحديث</button>
-      <button id="updNotes" class="btn">إيه الجديد؟</button>
-      <button id="updClose" class="icon-btn" title="بعدين">✕</button>
+      <button id="updGo" class="btn primary" data-i18n="updDownload"></button>
+      <button id="updNotes" class="btn" data-i18n="updNotes"></button>
+      <button id="updClose" class="icon-btn" data-i18n-title="later">✕</button>
     </div>
 
     <div id="selBar" hidden>
       <span id="selCount"></span>
-      <button class="btn" data-sel="in" title="Tab">➡️ دخّلهم جوه</button>
-      <button class="btn" data-sel="out" title="Shift+Tab">⬅️ طلّعهم برّه</button>
-      <button class="btn" data-sel="done" title="Ctrl+Enter">✅ خلصوا</button>
-      <button class="btn" data-sel="del" title="Delete">🗑️ امسحهم</button>
+      <button class="btn" data-sel="in" title="Tab" data-i18n="selIn"></button>
+      <button class="btn" data-sel="out" title="Shift+Tab" data-i18n="selOut"></button>
+      <button class="btn" data-sel="done" title="Ctrl+Enter" data-i18n="selDone"></button>
+      <button class="btn" data-sel="doneon" data-i18n="selDoneOn"></button>
+      <button class="btn" data-sel="del" title="Delete" data-i18n="selDel"></button>
       <button class="icon-btn" data-sel="x" title="Esc">✕</button>
     </div>
 
     <div id="searchBar" hidden>
-      <input id="searchInput" type="search" placeholder="دوّر في النوت…" dir="auto">
+      <input id="searchInput" type="search" data-i18n-ph="searchInNote" dir="auto">
       <span id="searchCount"></span>
-      <button id="searchPrev" class="icon-btn" title="السابق (Shift+Enter)">▲</button>
-      <button id="searchNext" class="icon-btn" title="التالي (Enter)">▼</button>
-      <button id="searchClose" class="icon-btn" title="قفل (Esc)">✕</button>
+      <button id="searchPrev" class="icon-btn" data-i18n-title="prev">▲</button>
+      <button id="searchNext" class="icon-btn" data-i18n-title="next">▼</button>
+      <button id="searchClose" class="icon-btn" data-i18n-title="closeEsc">✕</button>
     </div>
 
     <div id="scroller">
       <div id="page">
         <div id="dayHead"></div>
         <div id="doc"></div>
-        <div id="docPad" title="اضغط هنا لسطر جديد"></div>
+        <div id="docPad" data-i18n-title="clickNewLine"></div>
         <div id="doneLog"></div>
       </div>
     </div>
@@ -92,12 +93,13 @@
     <h3 id="modalTitle"></h3>
     <div id="modalBody"></div>
     <div class="modal-actions">
-      <button id="modalOk" class="btn primary">تمام</button>
-      <button id="modalCancel" class="btn">إلغاء</button>
+      <button id="modalOk" class="btn primary"></button>
+      <button id="modalCancel" class="btn" data-i18n="cancel"></button>
     </div>
   </div>
 </div>
 
+<script src="i18n.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

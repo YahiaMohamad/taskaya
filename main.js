@@ -25,22 +25,27 @@ function registerQuickKey() {
 app.setAppUserModelId('app.taskaya.notes');
 
 function showWin() { if (!win) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+function trayMenu() {
+  if (!tray) return;
+  const en = prefs.lang === 'en';
+  tray.setToolTip(en ? 'Taskaya' : 'تاسكاية');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: en ? 'Open Taskaya' : 'فتح تاسكاية', click: showWin },
+    { type: 'separator' },
+    { label: en ? 'Quit' : 'خروج', click: () => { quitting = true; app.quit(); } }
+  ]));
+}
 function ensureTray() {
   if (tray || !prefs.closeToTray) return;
   const img = nativeImage.createFromPath(path.join(__dirname, 'build', 'icon.png')).resize({ width: 16, height: 16 });
   tray = new Tray(img);
-  tray.setToolTip('تاسكاية');
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'افتح تاسكاية', click: showWin },
-    { type: 'separator' },
-    { label: 'خروج', click: () => { quitting = true; app.quit(); } }
-  ]));
+  trayMenu();
   tray.on('click', showWin);
 }
 ipcMain.on('prefs', (_e, p) => {
   prefs = { ...prefs, ...p };
   registerQuickKey();
-  if (prefs.closeToTray) ensureTray(); else if (tray) { tray.destroy(); tray = null; }
+  if (prefs.closeToTray) { ensureTray(); trayMenu(); } else if (tray) { tray.destroy(); tray = null; }
   if (app.isPackaged) { try { app.setLoginItemSettings({ openAtLogin: !!prefs.openAtLogin, args: ['--hidden'] }); } catch { /* ignore */ } }
 });
 ipcMain.on('focus', showWin);
@@ -97,7 +102,7 @@ function createWindow() {
   win = new BrowserWindow({
     ...b,
     minWidth: 420, minHeight: 360,
-    title: 'تاسكاية',
+    title: 'Taskaya',
     backgroundColor: '#f6f5f2',
     show: !process.argv.includes('--hidden'),
     autoHideMenuBar: true,

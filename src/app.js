@@ -6,7 +6,7 @@
 
 const $ = (s, r = document) => r.querySelector(s);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-const LOC = 'ar-EG-u-nu-latn';
+let LOC = 'ar-EG-u-nu-latn';
 const pad = n => String(n).padStart(2, '0');
 const isoOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const todayISO = () => isoOf(new Date());
@@ -37,6 +37,7 @@ const DEFAULTS = {
   doneMode: 'stay',      // 'stay' = struck through until the day ends, 'move' = goes down right away
   logOpenDays: 7,        // how many past days stay expanded in the log
   showDate: 'hover',     // 'hover' | 'always' | 'never'
+  lang: 'ar',            // 'ar' (Modern Standard Arabic) | 'en'
   theme: 'system',       // 'system' | 'light' | 'dark'
   fontSize: 15,
   reminders: true,
@@ -53,19 +54,19 @@ let curDay = todayISO();
 
 const newLine = (text = '', level = 1) => ({ id: uid(), text, level, created: todayISO() });
 function newNote(title) {
-  return { id: uid(), title: title || 'شغل', created: todayISO(), lines: [newLine('', 1)], done: [] };
+  return { id: uid(), title: title || tx('defaultNote'), created: todayISO(), lines: [newLine('', 1)], done: [] };
 }
 
 let saveTimer = null;
 function scheduleSave() {
   clearTimeout(saveTimer);
-  $('#saveState').textContent = 'بيحفظ…';
+  $('#saveState').textContent = tx('saving');
   saveTimer = setTimeout(saveNow, 350);
 }
 async function saveNow() {
   clearTimeout(saveTimer); saveTimer = null;
-  try { await store.save(JSON.stringify(S)); $('#saveState').textContent = 'محفوظ ✓'; }
-  catch (e) { $('#saveState').textContent = 'حصلت مشكلة في الحفظ!'; console.error(e); }
+  try { await store.save(JSON.stringify(S)); $('#saveState').textContent = tx('saved'); }
+  catch (e) { $('#saveState').textContent = tx('saveError'); console.error(e); }
   renderNoteList();
 }
 window.addEventListener('beforeunload', () => { if (saveTimer) store.saveSync(JSON.stringify(S)); });
@@ -143,7 +144,7 @@ function extractEst(l) { let any = false, hit = true; while (hit) { hit = extrac
 function fmtRem(v) {
   const d = new Date(v); const t = d.toLocaleTimeString(LOC, { hour: 'numeric', minute: '2-digit' });
   const day = isoOf(d); if (day === curDay) return t;
-  const tm = new Date(); tm.setDate(tm.getDate() + 1); if (day === isoOf(tm)) return 'بكره ' + t;
+  const tm = new Date(); tm.setDate(tm.getDate() + 1); if (day === isoOf(tm)) return tx('tomorrowPrefix') + t;
   return fmtShort(day) + ' ' + t;
 }
 
@@ -169,32 +170,32 @@ function rowEl(l, i, kids, totals, inDone) {
   if (inDone === undefined) inDone = underDone(i);
   const r = el('div', 'row lv' + Math.min(l.level, 9) + (l.level === 0 ? ' section' : '') + (l.doneAt ? ' checked' : '') + (l.doneAt || inDone ? ' is-done' : ''));
   r.dataset.id = l.id; r.style.setProperty('--lv', l.level);
-  const h = el('span', 'handle', '⠿'); h.title = 'اسحب عشان تنقل'; r.append(h);
-  const f = el('span', 'fold', kids ? (l.collapsed ? '◂' : '▾') : ''); if (kids) f.title = l.collapsed ? 'افتح' : 'اقفل'; r.append(f);
-  if (l.level >= 1) { const b = el('span', 'box' + (l.level >= 2 ? ' sub' : '')); b.title = l.doneAt ? 'رجّعها مش خالصة' : 'خلصت (Ctrl+Enter)'; r.append(b); }
+  const h = el('span', 'handle', '⠿'); h.title = tx('dragTip'); r.append(h);
+  const f = el('span', 'fold', kids ? (l.collapsed ? (LANG === 'en' ? '▸' : '◂') : '▾') : ''); if (kids) f.title = l.collapsed ? tx('expand') : tx('collapse'); r.append(f);
+  if (l.level >= 1) { const b = el('span', 'box' + (l.level >= 2 ? ' sub' : '')); b.title = l.doneAt ? tx('markUndone') : tx('markDone'); r.append(b); }
   const t = el('div', 'text'); t.contentEditable = 'plaintext-only'; t.spellcheck = false; t.dir = 'auto';
-  t.dataset.ph = l.level === 0 ? 'اسم القسم…' : 'اكتب…   (Tab = تحت اللي فوقه)'; t.textContent = l.text; r.append(t);
+  t.dataset.ph = l.level === 0 ? tx('phSection') : tx('phLine'); t.textContent = l.text; r.append(t);
   const m = el('span', 'meta');
   if (l.level === 0) {
-    const tot = totals && totals[l.id]; if (tot) { const p = el('span', 'total', fmtMin(tot)); p.title = 'مجموع الوقت المتبقي في القسم'; m.append(p); }
+    const tot = totals && totals[l.id]; if (tot) { const p = el('span', 'total', fmtMin(tot)); p.title = tx('sectionTotal'); m.append(p); }
   } else {
-    if (l.est) { const e = el('span', 'est', l.est); e.title = 'الوقت المتوقع — اضغط للتعديل'; m.append(e); }
-    else { const e = el('span', 'est-add', '⏱'); e.title = 'حط وقت متوقع (أو اكتب ~2h آخر السطر)'; m.append(e); }
+    if (l.est) { const e = el('span', 'est', l.est); e.title = tx('estEdit'); m.append(e); }
+    else { const e = el('span', 'est-add', '⏱'); e.title = tx('estAdd'); m.append(e); }
     if (l.remind) {
       const when = l.snoozeUntil ? '😴 ' + fmtRem(localDT(new Date(l.snoozeUntil))) : (l.repeat ? '🔁 ' : '🔔 ') + fmtRem(l.remind);
       const rb = el('span', 'rem' + (l.reminded && !l.doneAt && !l.snoozeUntil ? ' fired' : ''), when);
-      rb.title = (l.repeat ? `بيتكرر ${REPEAT_SHORT[l.repeat]} — ` : '') + 'اضغط للتعديل، كليك يمين للمسح'; m.append(rb);
+      rb.title = (l.repeat ? tx('repeatsTip', { r: tx(REPEAT_SHORT[l.repeat]) }) : '') + tx('remEditTip'); m.append(rb);
     }
-    else if (S.settings.reminders && !l.doneAt) { const rb = el('span', 'rem-add', '🔔'); rb.title = 'فكّرني في معاد (أو اكتب @14:00 آخر السطر)'; m.append(rb); }
-    if (isStale(l)) { const sx = el('span', 'stale', '🕰️'); sx.title = `بقالها ${ageDays(l.created)} يوم مفتوحة`; m.append(sx); }
-    const d = el('span', 'date', fmtShort(l.created || todayISO())); d.title = 'تاريخ الطلب — اضغط للتعديل'; m.append(d);
+    else if (S.settings.reminders && !l.doneAt) { const rb = el('span', 'rem-add', '🔔'); rb.title = tx('remAddTip'); m.append(rb); }
+    if (isStale(l)) { const sx = el('span', 'stale', '🕰️'); sx.title = tx('staleTip', { n: ageDays(l.created) }); m.append(sx); }
+    const d = el('span', 'date', fmtShort(l.created || todayISO())); d.title = tx('createdTip'); m.append(d);
   }
   if (kids && l.level >= 1) {
     const [dn, tot] = kidProgress(i);
-    if (tot) { const pg = el('span', 'prog' + (dn === tot ? ' full' : ''), `${dn}/${tot}`); pg.title = 'النقاط اللي خلصت تحت السطر ده'; m.prepend(pg); }
+    if (tot) { const pg = el('span', 'prog' + (dn === tot ? ' full' : ''), `${dn}/${tot}`); pg.title = tx('progTip'); m.prepend(pg); }
   }
-  const sub = el('span', 'add-sub', '↳ نقطة'); sub.title = 'زوّد نقطة تحت السطر ده (أو Tab على السطر اللي تحته)'; m.append(sub);
-  const del = el('span', 'del-line', '🗑️'); del.title = 'امسح السطر (Ctrl+Shift+K)'; m.append(del);
+  const sub = el('span', 'add-sub', tx('addSub')); sub.title = tx('addSubTip'); m.append(sub);
+  const del = el('span', 'del-line', '🗑️'); del.title = tx('deleteLineTip'); m.append(del);
   r.append(m);
   return r;
 }
@@ -239,7 +240,7 @@ function renderDone() {
   for (const day of days) {
     const det = el('details', 'day' + (day === curDay ? ' today' : '')); det.dataset.day = day;
     if (day === curDay || openDays.has(day) || days.indexOf(day) < S.settings.logOpenDays) det.open = true;
-    const sum = el('summary', null, (day === curDay ? 'النهارده · ' : '') + fmtLong(day));
+    const sum = el('summary', null, (day === curDay ? tx('today') : '') + fmtLong(day));
     sum.append(el('span', 'cnt', `(${byDay[day].length})`));
     det.append(sum);
     // group the day's tasks under their sections, in the same order as the list up top
@@ -262,12 +263,12 @@ function renderDone() {
         lastParent = e.parentText || null;
         e.lines.forEach((l, k) => {
           const r = el('div', 'drow' + (k === 0 ? ' top' : '')); r.dataset.entry = e.id; r.style.setProperty('--lv', l.level + shift);
-          const bx = el('span', 'box' + (k === 0 ? '' : ' bullet')); if (k === 0) { bx.title = 'رجّعها للمهام'; bx.dataset.restore = e.id; }
+          const bx = el('span', 'box' + (k === 0 ? '' : ' bullet')); if (k === 0) { bx.title = tx('restoreTip'); bx.dataset.restore = e.id; }
           r.append(bx);
           { const dt = el('div', 'text', l.text); dt.dir = 'auto'; r.append(dt); }
           if (k === 0) {
             if (l.est) r.append(el('span', 'chip', l.est));
-            const del = el('button', 'del', '✕'); del.title = 'امسحها من السجل'; del.dataset.del = e.id; r.append(del);
+            const del = el('button', 'del', '✕'); del.title = tx('removeFromLog'); del.dataset.del = e.id; r.append(del);
           }
           det.append(r);
         });
@@ -387,13 +388,14 @@ function deleteLine(i, focusPrev = true) {
 }
 
 /* When every point under a line is done, the line itself is done (and the other way round). */
-function syncParents(i) {
+function syncParents(i, day) {
+  day = day || curDay;
   const A = L(); let changedTop = null;
   let p = parentIndex(i);
   while (p >= 0 && A[p].level >= 1) {
     const [dn, tot] = kidProgress(p);
     const all = tot > 0 && dn === tot;
-    if (all && !A[p].doneAt) { A[p].doneAt = curDay; A[p].doneTs = Date.now(); A[p].autoDone = true; changedTop = p; }
+    if (all && !A[p].doneAt) { A[p].doneAt = day; A[p].doneTs = Date.now(); A[p].autoDone = true; changedTop = p; }
     else if (!all && A[p].doneAt && A[p].autoDone) { delete A[p].doneAt; delete A[p].doneTs; delete A[p].autoDone; }
     else break;
     p = parentIndex(p);
@@ -420,7 +422,7 @@ function toggleDone(id) {
     return;
   }
   render(); scheduleSave(); focusLine(id);
-  if (top != null) toast('✅ كل النقاط خلصت، فالسطر اللي فوقهم اتعلّم عليه');
+  if (top != null) toast(tx('allPointsDone'));
 }
 function neighborRowOutside(id) {
   const i = idx(id); const e = blockEnd(i);
@@ -438,6 +440,43 @@ function addSub(id) {
   render(); focusLine(nl.id); scheduleSave();
 }
 
+/* mark done on a specific day; a past day files it under that day right away */
+function doneOn(ids, iso) {
+  if (!ids.length) return;
+  pushHist(); const fid = focusedId(); if (fid) commitText(fid);
+  for (const id of ids) {
+    const i = idx(id); if (i < 0) continue; const l = L()[i]; if (l.level === 0) continue;
+    l.doneAt = iso; l.doneTs = Date.now(); delete l.autoDone;
+    syncParents(i, iso);
+  }
+  if (iso < curDay || S.settings.doneMode === 'move') { archiveFinished(note); toast(tx('doneOnDay', { d: fmtLong(iso) })); }
+  render(); scheduleSave();
+}
+function yesterdayISO() { const d = new Date(); d.setDate(d.getDate() - 1); return isoOf(d); }
+async function pickDoneDay(ids) {
+  const box = el('div', 'rem-edit');
+  const inp = el('input'); inp.type = 'date'; inp.max = curDay; inp.value = yesterdayISO();
+  const w = el('label', 'rem-row'); w.append(el('span', null, tx('remWhen')), inp); box.append(w);
+  if (await modal(tx('pickDoneDay'), box, tx('ok')) && inp.value) doneOn(ids, inp.value > curDay ? curDay : inp.value);
+}
+const ctx = el('div'); ctx.id = 'ctxMenu'; ctx.hidden = true; document.body.append(ctx);
+function openDoneMenu(id, x, y) {
+  ctx.replaceChildren();
+  const item = (label, fn) => { const b = el('button', null, label); b.onclick = () => { ctx.hidden = true; fn(); }; ctx.append(b); };
+  item(tx('doneToday'), () => doneOn([id], curDay));
+  item(tx('doneYesterday'), () => doneOn([id], yesterdayISO()));
+  item(tx('doneOtherDay'), () => pickDoneDay([id]));
+  ctx.hidden = false;
+  const r = ctx.getBoundingClientRect();
+  ctx.style.left = Math.min(x, innerWidth - r.width - 8) + 'px'; ctx.style.top = Math.min(y, innerHeight - r.height - 8) + 'px';
+}
+doc.addEventListener('contextmenu', e => {
+  const b = e.target.closest('.box'); if (!b) return;
+  e.preventDefault(); const id = b.closest('.row').dataset.id; commitText(id); openDoneMenu(id, e.clientX, e.clientY);
+});
+document.addEventListener('mousedown', e => { if (!ctx.hidden && !e.target.closest('#ctxMenu')) ctx.hidden = true; });
+window.addEventListener('keydown', e => { if (!ctx.hidden && e.key === 'Escape') ctx.hidden = true; });
+
 /* delete a line together with everything under it */
 function deleteBlock(id) {
   const i = idx(id); if (i < 0) return;
@@ -447,7 +486,7 @@ function deleteBlock(id) {
   L().splice(i, n); if (!L().length) L().push(newLine());
   render(); scheduleSave();
   if (next && lineById(next)) focusLine(next); else focusLine(L()[0].id);
-  toast(n > 1 ? `🗑️ اتمسح السطر و${n - 1} تحته` : '🗑️ اتمسح السطر', '↩️ رجّعه', undo);
+  toast(n > 1 ? tx('deletedBlock', { n: n - 1 }) : tx('deletedLine'), tx('undoOne'), undo);
 }
 
 /* At the start of a new day, lines checked on earlier days leave the list and go
@@ -697,7 +736,7 @@ function computeDrop(y) {
   const ind = Math.max(0, level - 1) * 26 + (level ? 36 : 0);
   dropLine.hidden = false;
   dropLine.style.top = yy + 'px';
-  dropLine.style.left = (pg.left + 28) + 'px';
+  dropLine.style.left = (pg.left + 28 + (LANG === 'en' ? ind : 0)) + 'px';
   dropLine.style.width = (pg.width - 56 - ind) + 'px';
 }
 function endDrag(apply) {
@@ -757,7 +796,7 @@ function runSearch(jump) {
   showHit(jump);
 }
 function showHit(scroll) {
-  $('#searchCount').textContent = hits.length ? `${hitIdx + 1} / ${hits.length}` : 'مفيش';
+  $('#searchCount').textContent = hits.length ? `${hitIdx + 1} / ${hits.length}` : tx('noResults');
   if (window.CSS && CSS.highlights) CSS.highlights.delete('sqcur');
   if (hitIdx < 0) return;
   const r = hits[hitIdx];
@@ -784,10 +823,10 @@ function renderNoteList() {
     let count = null;
     if (q) { const s = norm(n.title + '\n' + noteText(n)); let c = 0, p = s.indexOf(q); while (p !== -1) { c++; p = s.indexOf(q, p + q.length); } if (!c) continue; count = c; }
     const it = el('div', 'note-item' + (n.id === note.id ? ' active' : '')); it.dataset.id = n.id;
-    it.append(el('span', 'nt', n.title || 'بدون عنوان'));
+    it.append(el('span', 'nt', n.title || tx('untitled')));
     const open = n.lines.filter(l => l.level === 1 && l.text.trim() && !l.doneAt).length;
-    it.append(el('span', 'nc', q ? `${count} نتيجة` : String(open)));
-    it.title = q ? '' : `${open} مهمة مفتوحة`;
+    it.append(el('span', 'nc', q ? tx('nResults', { n: count }) : String(open)));
+    it.title = q ? '' : tx('nOpen', { n: open });
     frag.append(it);
   }
   list.replaceChildren(frag);
@@ -800,7 +839,7 @@ $('#noteList').addEventListener('click', e => {
   if (matchMedia('(max-width: 720px)').matches) $('#app').classList.add('side-closed');
 });
 $('#globalSearch').addEventListener('input', renderNoteList);
-$('#newNote').onclick = () => { const n = newNote('نوت جديدة'); S.notes.unshift(n); openNote(n.id); scheduleSave(); $('#noteTitle').focus(); $('#noteTitle').select(); };
+$('#newNote').onclick = () => { const n = newNote(tx('newNoteTitle')); S.notes.unshift(n); openNote(n.id); scheduleSave(); $('#noteTitle').focus(); $('#noteTitle').select(); };
 $('#toggleSide').onclick = () => { $('#app').classList.toggle('side-closed'); S.sideClosed = $('#app').classList.contains('side-closed'); scheduleSave(); };
 
 function openNote(id) {
@@ -851,7 +890,7 @@ function noteToText(n) {
 }
 
 /* ---------------- modal + menu ---------------- */
-function modal(title, bodyNode, okText = 'تمام', showCancel = true) {
+function modal(title, bodyNode, okText = tx('ok'), showCancel = true) {
   return new Promise(res => {
     $('#modalTitle').textContent = title; $('#modalBody').replaceChildren(bodyNode);
     $('#modalOk').textContent = okText; $('#modalCancel').hidden = !showCancel; $('#modal').hidden = false;
@@ -867,21 +906,21 @@ $('#menu').addEventListener('click', async e => {
   const act = b.dataset.act;
   if (act === 'import-text') {
     const wrap = el('div');
-    wrap.append(el('p', null, 'الصق محتوى النوت من Google Keep (أو أي نص). السطر اللي آخره ":" ومن غير شرطة هيبقى قسم، والسطور اللي بشرطة هتبقى مهام، والمسافات في أول السطر هتبقى سطور تحت المهمة. اكتب ~2h آخر السطر عشان يتحط وقت.'));
-    const ta = el('textarea'); ta.placeholder = 'الاشتراكات:\n- راجع مقالات الهيلب سنتر ~2h\n- صلح مشكلة السورت ~30m\n\nكوليكشنز:\n- اجتماع يوم الأربعاء\n    - نقطة اتقالت\n    - نقطة تانية'; wrap.append(ta);
-    const where = el('label'); const cb = el('input'); cb.type = 'checkbox'; cb.checked = true; where.append(cb, document.createTextNode(' في نوت جديدة'));
+    wrap.append(el('p', null, tx('importHelp')));
+    const ta = el('textarea'); ta.placeholder = tx('importExample'); wrap.append(ta);
+    const where = el('label'); const cb = el('input'); cb.type = 'checkbox'; cb.checked = true; where.append(cb, document.createTextNode(tx('inNewNote')));
     wrap.append(where);
-    if (await modal('استيراد نص', wrap, 'استيراد')) {
+    if (await modal(tx('importText'), wrap, tx('importBtn'))) {
       const parsed = parseText(ta.value, 1); if (!parsed.length) return;
-      if (cb.checked) { const n = newNote('مستورد ' + fmtShort(todayISO())); n.lines = parsed; S.notes.unshift(n); openNote(n.id); }
+      if (cb.checked) { const n = newNote(tx('importedTitle') + fmtShort(todayISO())); n.lines = parsed; S.notes.unshift(n); openNote(n.id); }
       else { pushHist(); if (L().length === 1 && !L()[0].text) note.lines = []; note.lines.push(...parsed); render(); }
       scheduleSave();
     }
   }
   if (act === 'copy-text') {
     const txt = noteToText(note);
-    try { await navigator.clipboard.writeText(txt); toast('اتنسخت ✓'); }
-    catch { const ta = el('textarea'); ta.value = txt; await modal('انسخ النص', ta, 'قفل', false); }
+    try { await navigator.clipboard.writeText(txt); toast(tx('copied')); }
+    catch { const ta = el('textarea'); ta.value = txt; await modal(tx('copyText'), ta, tx('close'), false); }
   }
   if (act === 'export-json') {
     const json = JSON.stringify(S, null, 1); const name = `taskaya-backup-${todayISO()}.json`;
@@ -900,7 +939,7 @@ $('#menu').addEventListener('click', async e => {
     else { const a = el('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + txt], { type: 'text/plain;charset=utf-8' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
   }
   if (act === 'delete-note') {
-    if (!(await modal('مسح النوت', el('p', null, `متأكد إنك عايز تمسح "${note.title}"؟ (فيه نسخ احتياطية يومية في فولدر البيانات)`), 'امسح'))) return;
+    if (!(await modal(tx('deleteNote'), el('p', null, tx('deleteNoteQ', { t: note.title })), tx('deleteBtn')))) return;
     S.notes = S.notes.filter(n => n.id !== note.id); if (!S.notes.length) S.notes.push(newNote());
     openNote(S.notes[0].id); scheduleSave();
   }
@@ -909,25 +948,16 @@ $('#fileInput').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   try {
     const data = JSON.parse(await f.text()); if (!data.notes) throw new Error('bad file');
-    if (!(await modal('استرجاع نسخة', el('p', null, `الملف فيه ${data.notes.length} نوت. هيتضافوا جنب النوتس الحالية.`), 'استرجاع'))) return;
+    if (!(await modal(tx('restoreBackup'), el('p', null, tx('restoreQ', { n: data.notes.length })), tx('restoreBtn')))) return;
     const have = new Set(S.notes.map(n => n.id));
     for (const n of data.notes) { if (have.has(n.id)) n.id = uid(); S.notes.push(n); }
-    renderNoteList(); scheduleSave(); toast('اترجعت ✓');
-  } catch { toast('الملف ده مش نسخة احتياطية سليمة'); }
+    renderNoteList(); scheduleSave(); toast(tx('restored'));
+  } catch { toast(tx('badBackup')); }
 });
 function showShortcuts() {
-  const rows = [
-    ['Enter', 'سطر جديد'], ['Tab / Shift+Tab', 'دخّل السطر جوه / طلّعه برّه (السطر اللي في أول مستوى بيبقى قسم)'],
-    ['Ctrl+Enter', 'خلصت المهمة (تنزل في المُنجز بتاع النهارده)'], ['Alt+↑ / Alt+↓', 'طلّع / نزّل المهمة ومعاها اللي تحتها'],
-    ['Ctrl+.', 'افتح / اقفل اللي تحت السطر'], ['Ctrl+F', 'بحث في النوت'], ['Ctrl+Z / Ctrl+Y', 'تراجع / إعادة'],
-    ['# في أول السطر', 'حوّله لقسم'], ['~2h آخر السطر', 'الوقت المتوقع (h ساعات، m دقايق، d أيام)'],
-    ['@14:00 أو @3pm آخر السطر', 'تذكير (ودوس 🔔 للتكرار)'], ['Ctrl+Alt+N من أي مكان', 'مهمة جديدة بسرعة (من الإعدادات)'],
-    ['Shift+Enter', 'سطر تاني جوه نفس المهمة'], ['سطر آخره : وبعدين Enter', 'السطر الجديد بينزل تحته على طول (زي: اجتماع يوم التلات:)'], ['↳ نقطة', 'زرار بيظهر جنب السطر يزوّد نقطة تحته'], ['Ctrl+Shift+K أو 🗑️', 'امسح السطر واللي تحته (وCtrl+Z يرجعه)'],
-    ['Shift+Click أو Shift+↑/↓', 'حدد كذا سطر، وبعدين Tab يدخّلهم كلهم تحت السطر اللي فوقهم'],
-    ['⠿', 'اسحب من هنا عشان تنقل المهمة أو القسم'],
-  ];
+  const rows = tx('sc');
   const tb = el('table'); for (const [k, v] of rows) { const tr = el('tr'); const a = el('td'); a.append(el('kbd', null, k)); tr.append(a, el('td', null, v)); tb.append(tr); }
-  modal('⌨️ اختصارات الكيبورد', tb, 'تمام', false);
+  modal(tx('shortcuts'), tb, tx('ok'), false);
 }
 let toastT;
 function toast(msg, actLabel, actFn) {
@@ -938,8 +968,8 @@ function toast(msg, actLabel, actFn) {
 }
 
 /* ---------------- reminders ---------------- */
-const REPEATS = [['', 'مرة واحدة'], ['daily', '🔁 كل يوم'], ['workdays', '🔁 أيام الشغل (الأحد–الخميس)'], ['weekly', '🔁 كل أسبوع'], ['monthly', '🔁 كل شهر']];
-const REPEAT_SHORT = { daily: 'يوميًا', workdays: 'أيام الشغل', weekly: 'أسبوعيًا', monthly: 'شهريًا' };
+const REPEATS = [['', tx('once')], ['daily', tx('rDaily')], ['workdays', tx('rWork')], ['weekly', tx('rWeekly')], ['monthly', tx('rMonthly')]];
+const REPEAT_SHORT = { daily: 'sDaily', workdays: 'sWork', weekly: 'sWeekly', monthly: 'sMonthly' };
 const localDT = d => `${isoOf(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 function nextOcc(remind, repeat) {
   const d = new Date(remind); const now = Date.now();
@@ -961,15 +991,15 @@ async function openRemPicker(id) {
   else { const d = new Date(Date.now() + 3600e3); d.setMinutes(0, 0, 0); dt.value = localDT(d); }
   const quick = el('div', 'quick');
   const q = (label, fn) => { const b = el('button', 'btn', label); b.type = 'button'; b.onclick = () => { dt.value = localDT(fn()); }; quick.append(b); };
-  q('⏱️ بعد ساعة', () => new Date(Date.now() + 3600e3));
-  q('🌇 النهارده 5 م', () => { const d = new Date(); d.setHours(17, 0, 0, 0); return d; });
-  q('🌅 بكره 9 ص', () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d; });
+  q(tx('inHour'), () => new Date(Date.now() + 3600e3));
+  q(tx('today5'), () => { const d = new Date(); d.setHours(17, 0, 0, 0); return d; });
+  q(tx('tomorrow9'), () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d; });
   const rep = el('select'); for (const [v, t] of REPEATS) { const o = el('option', null, t); o.value = v; rep.append(o); } rep.value = l.repeat || '';
   const lab = (t, c) => { const w = el('label', 'rem-row'); w.append(el('span', null, t), c); return w; };
-  box.append(el('div', 'rem-task', l.text || '(سطر فاضي)'), quick, lab('📅 المعاد', dt), lab('🔁 التكرار', rep));
+  box.append(el('div', 'rem-task', l.text || tx('emptyLine')), quick, lab(tx('remWhen'), dt), lab(tx('remRepeat'), rep));
   let removed = false;
-  if (l.remind) { const rm = el('button', 'btn danger-btn', '🗑️ شيل التذكير'); rm.type = 'button'; rm.onclick = () => { removed = true; $('#modalOk').click(); }; box.append(rm); }
-  if (!(await modal('🔔 تذكير', box, 'حفظ'))) return;
+  if (l.remind) { const rm = el('button', 'btn danger-btn', tx('remRemove')); rm.type = 'button'; rm.onclick = () => { removed = true; $('#modalOk').click(); }; box.append(rm); }
+  if (!(await modal(tx('reminder'), box, tx('save')))) return;
   pushHist();
   if (removed || !dt.value) { delete l.remind; delete l.reminded; delete l.repeat; delete l.snoozeUntil; }
   else {
@@ -982,7 +1012,7 @@ async function openRemPicker(id) {
 doc.addEventListener('contextmenu', e => {
   const rb = e.target.closest('.rem'); if (!rb) return; e.preventDefault();
   const l = lineById(rb.closest('.row').dataset.id); pushHist();
-  delete l.remind; delete l.reminded; delete l.repeat; delete l.snoozeUntil; refreshRow(l.id); scheduleSave(); toast('🔕 اتشال التذكير');
+  delete l.remind; delete l.reminded; delete l.repeat; delete l.snoozeUntil; refreshRow(l.id); scheduleSave(); toast(tx('remRemoved'));
 });
 function beep() {
   try {
@@ -1011,13 +1041,13 @@ const alerts = el('div'); alerts.id = 'alerts'; document.body.append(alerts);
 function showAlert(n, l, late) {
   alerts.querySelector(`[data-line="${l.id}"]`)?.remove();
   const c = el('div', 'alert'); c.dataset.line = l.id; c.dataset.note = n.id;
-  const head = el('div', 'al-head', (late ? '⏰ فاتك تذكير' : '🔔 تذكير') + (n.title ? ' · ' + n.title : ''));
-  const x = el('button', 'al-x', '✕'); x.title = 'قفل'; head.append(x);
-  const body = el('div', 'al-body', l.text || '(سطر فاضي)');
+  const head = el('div', 'al-head', (late ? tx('missed') : tx('reminder')) + (n.title ? ' · ' + n.title : ''));
+  const x = el('button', 'al-x', '✕'); x.title = tx('close'); head.append(x);
+  const body = el('div', 'al-body', l.text || tx('emptyLine'));
   const acts = el('div', 'al-acts');
   const b = (label, act) => { const k = el('button', 'btn', label); k.dataset.act = act; acts.append(k); };
-  if (!l.repeat) b('✅ خلصت', 'done');
-  b('😴 10 دقايق', 's10'); b('😴 ساعة', 's60'); b('🌅 بكره', 'stom');
+  if (!l.repeat) b(tx('aDone'), 'done');
+  b(tx('s10'), 's10'); b(tx('s60'), 's60'); b(tx('sTomorrow'), 'stom');
   c.append(head, body, acts); alerts.append(c);
 }
 alerts.addEventListener('click', e => {
@@ -1033,14 +1063,14 @@ alerts.addEventListener('click', e => {
   else if (act === 's60') t = Date.now() + 60 * 60e3;
   else { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); t = d.getTime(); }
   l.snoozeUntil = t; delete l.reminded;
-  toast('😴 هفكرك ' + fmtRem(localDT(new Date(t))));
+  toast(tx('snoozed') + fmtRem(localDT(new Date(t))));
   render(); scheduleSave();
 });
 
 function fireReminder(n, l, late) {
   if (S.settings.sound) beep();
   showAlert(n, l, late);
-  notify((late ? '⏰ فاتك تذكير · ' : '🔔 تذكير · ') + (n.title || 'تاسكاية'), l.text || '', () => { if (note.id !== n.id) openNote(n.id); focusLine(l.id); }, l.id);
+  notify((late ? tx('missed') + ' · ' : tx('reminder') + ' · ') + (n.title || tx('appName')), l.text || '', () => { if (note.id !== n.id) openNote(n.id); focusLine(l.id); }, l.id);
   if (isElectron) window.api.flash();
 }
 function checkReminders(boot) {
@@ -1087,25 +1117,25 @@ function morningData() {
 function showMorning() {
   const d = morningData(); const h = new Date().getHours();
   const box = el('div', 'morning');
-  const greet = h < 12 ? 'صباح الخير ☀️' : h < 18 ? 'أهلًا 👋' : 'مساء الخير 🌙';
+  const greet = h < 12 ? tx('gMorning') : h < 18 ? tx('gDay') : tx('gEvening');
   box.append(el('div', 'm-greet', greet + ' — ' + fmtLong(curDay)));
   const stats = el('div', 'm-stats');
   const st = (emo, num, lab) => { const c = el('div', 'm-stat'); c.append(el('div', 'm-num', emo + ' ' + num), el('div', 'm-lab', lab)); stats.append(c); };
-  st('📋', d.open, 'مهمة مفتوحة'); st('⏳', fmtMin(d.mins) || '0', 'وقت متوقع'); st('✅', d.yesterday, 'خلصتهم امبارح');
-  if (S.settings.staleDays) st('🕰️', d.stale, `بقالهم +${S.settings.staleDays} يوم`);
+  st('📋', d.open, tx('openTasks')); st('⏳', fmtMin(d.mins) || '0', tx('estTime')); st('✅', d.yesterday, tx('doneYesterdayN'));
+  if (S.settings.staleDays) st('🕰️', d.stale, tx('staleN', { n: S.settings.staleDays }));
   box.append(stats);
   if (d.notes.length > 1) { const u = el('div', 'm-list'); for (const [t, c] of d.notes) u.append(el('div', null, `📒 ${t}: ${c}`)); box.append(u); }
   if (d.rems.length) {
-    box.append(el('div', 'm-sub', '🔔 تذكيرات النهارده'));
+    box.append(el('div', 'm-sub', tx('todayRems')));
     const u = el('div', 'm-list'); for (const r of d.rems) u.append(el('div', null, `${fmtRem(r.t)} — ${r.text}`)); box.append(u);
   }
-  modal('☀️ ملخص النهارده', box, 'يلا بينا 💪', false);
+  modal(tx('morningTitle'), box, tx('letsGo'), false);
 }
 function maybeMorning() {
   if (!S.settings.morning || S.lastMorning === curDay || new Date().getHours() < 5) return;
   S.lastMorning = curDay; scheduleSave();
   const d = morningData();
-  if (!document.hasFocus()) notify('☀️ صباح الخير', `عندك ${d.open} مهمة مفتوحة${d.mins ? ' (' + fmtMin(d.mins) + ')' : ''}`, showMorning, 'morning');
+  if (!document.hasFocus()) notify(tx('morningNotif'), `عندك ${d.open} مهمة مفتوحة${d.mins ? ' (' + fmtMin(d.mins) + ')' : ''}`, showMorning, 'morning');
   if ($('#modal').hidden) showMorning();
 }
 setInterval(maybeMorning, 60000);
@@ -1127,47 +1157,49 @@ function applySettings() {
   document.documentElement.dataset.theme = st.theme;
   document.documentElement.style.setProperty('--fs', st.fontSize + 'px');
   document.body.dataset.date = st.showDate;
-  if (isElectron) window.api.setPrefs({ closeToTray: st.closeToTray && st.reminders, openAtLogin: st.openAtLogin, quickKey: st.quickKey });
+  if (isElectron) window.api.setPrefs({ closeToTray: st.closeToTray && st.reminders, openAtLogin: st.openAtLogin, quickKey: st.quickKey, lang: st.lang });
 }
 function openSettings() {
   const st = S.settings; const f = el('div', 'settings');
   const row = (label, ctrl, hint) => { const r = el('label', 'set-row'); const t = el('div'); t.append(el('div', 'set-l', label)); if (hint) t.append(el('div', 'set-h', hint)); r.append(t, ctrl); f.append(r); };
   const sel = (key, opts) => { const x = el('select'); for (const [v, t] of opts) { const o = el('option', null, t); o.value = v; x.append(o); } x.value = String(st[key]); x.dataset.key = key; return x; };
   const chk = key => { const x = el('input'); x.type = 'checkbox'; x.checked = !!st[key]; x.dataset.key = key; return x; };
-  f.append(el('h4', null, '✅ المهام'));
-  row('لما أعلّم على مهمة إنها خلصت', sel('doneMode', [['stay', '✏️ تفضل متشطبة مكانها لآخر اليوم'], ['move', '⬇️ تنزل تحت على طول']]));
-  row('📅 تاريخ الطلب جنب السطر', sel('showDate', [['hover', 'يبان لما أقف عليه بالماوس'], ['always', 'ظاهر على طول'], ['never', 'مخفي خالص']]));
-  row('🕰️ نبهني على المهام القديمة', sel('staleDays', [['0', 'لأ'], ['3', 'بعد 3 أيام'], ['7', 'بعد أسبوع'], ['14', 'بعد أسبوعين'], ['30', 'بعد شهر']]), 'بتظهر 🕰️ جنب المهمة اللي بقالها مفتوحة كتير');
-  row('📚 الأيام اللي فاتت المفتوحة تحت', sel('logOpenDays', [['1', 'آخر يوم بس'], ['3', 'آخر 3 أيام'], ['7', 'آخر 7 أيام'], ['30', 'آخر 30 يوم'], ['9999', 'كلها']]));
-  f.append(el('h4', null, '🔔 التذكير'));
-  row('التذكير شغال', chk('reminders'), 'دوس 🔔 جنب المهمة، أو اكتب @14:00 أو @3pm آخر السطر');
-  row('🔊 صوت مع الإشعار', chk('sound'));
+  f.append(el('h4', null, tx('stTasks')));
+  row(tx('stDoneMode'), sel('doneMode', [['stay', tx('stStay')], ['move', tx('stMove')]]));
+  row(tx('stDate'), sel('showDate', [['hover', tx('stHover')], ['always', tx('stAlways')], ['never', tx('stNever')]]));
+  row(tx('stStale'), sel('staleDays', [['0', tx('no')], ['3', tx('after3')], ['7', tx('after7')], ['14', tx('after14')], ['30', tx('after30')]]), tx('stStaleHint'));
+  row(tx('stLogDays'), sel('logOpenDays', [['1', tx('last1')], ['3', tx('last3')], ['7', tx('last7')], ['30', tx('last30')], ['9999', tx('all')]]));
+  f.append(el('h4', null, tx('stRem')));
+  row(tx('stRemOn'), chk('reminders'), tx('stRemHint'));
+  row(tx('stSound'), chk('sound'));
   if (isElectron) {
-    row('🖥️ لما أقفل الشباك يفضل شغال جنب الساعة', chk('closeToTray'), 'عشان التذكيرات توصلك والبرنامج مقفول');
-    row('🚀 يفتح مع الويندوز', chk('openAtLogin'));
+    row(tx('stTray'), chk('closeToTray'), tx('stTrayHint'));
+    row(tx('stLogin'), chk('openAtLogin'));
   }
-  const test = el('button', 'btn', '🧪 جرّب الإشعار'); test.type = 'button';
-  test.onclick = async () => { try { if (window.Notification && Notification.permission === 'default') await Notification.requestPermission(); } catch { /* ignore */ } fireReminder(note, { id: 'test', text: 'كده التذكير شغال ✓' }, false); };
+  const test = el('button', 'btn', tx('stTest')); test.type = 'button';
+  test.onclick = async () => { try { if (window.Notification && Notification.permission === 'default') await Notification.requestPermission(); } catch { /* ignore */ } fireReminder(note, { id: 'test', text: tx('testNotif') }, false); };
   row('', test);
-  f.append(el('h4', null, '☀️ الصبح'));
-  row('ملخص أول اليوم', chk('morning'), 'أول مرة تفتح البرنامج في اليوم: عدد المهام والوقت وتذكيرات النهارده');
+  f.append(el('h4', null, tx('stMorning')));
+  row(tx('stMorningOn'), chk('morning'), tx('stMorningHint'));
   if (isElectron) {
-    f.append(el('h4', null, '⌨️ اختصار من أي مكان في الويندوز'));
-    row('⚡ مهمة جديدة بسرعة', sel('quickKey', [['CommandOrControl+Alt+N', 'Ctrl+Alt+N'], ['CommandOrControl+Shift+Space', 'Ctrl+Shift+Space'], ['CommandOrControl+Alt+T', 'Ctrl+Alt+T'], ['Alt+Shift+N', 'Alt+Shift+N'], ['', 'مقفول']]), 'يفتح تاسكاية على سطر جديد فوق خالص في النوت المفتوحة');
+    f.append(el('h4', null, tx('stQuick')));
+    row(tx('stQuickNew'), sel('quickKey', [['CommandOrControl+Alt+N', 'Ctrl+Alt+N'], ['CommandOrControl+Shift+Space', 'Ctrl+Shift+Space'], ['CommandOrControl+Alt+T', 'Ctrl+Alt+T'], ['Alt+Shift+N', 'Alt+Shift+N'], ['', tx('off')]]), tx('stQuickHint'));
   }
-  f.append(el('h4', null, '🎨 الشكل'));
-  row('الثيم', sel('theme', [['system', '💻 زي الويندوز'], ['light', '☀️ فاتح'], ['dark', '🌙 غامق']]));
-  row('🔠 حجم الخط', sel('fontSize', [['13', 'صغير'], ['15', 'عادي'], ['17', 'كبير'], ['19', 'كبير جدًا']]));
+  f.append(el('h4', null, tx('stLook')));
+  row(tx('stTheme'), sel('theme', [['system', tx('thSystem')], ['light', tx('thLight')], ['dark', tx('thDark')]]));
+  row(tx('stLang'), sel('lang', [['ar', 'العربية'], ['en', 'English']]));
+  row(tx('stFont'), sel('fontSize', [['13', tx('fsS')], ['15', tx('fsM')], ['17', tx('fsL')], ['19', tx('fsXL')]]));
   f.addEventListener('change', e => {
     const k = e.target.dataset.key; if (!k) return;
     let v = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
     if (typeof DEFAULTS[k] === 'number') v = +v;
     st[k] = v; applySettings();
+    if (k === 'lang') { saveNow().then(() => location.reload()); return; }
     if (k === 'doneMode' && v === 'move') { let m = false; for (const n of S.notes) if (archiveFinished(n)) m = true; if (m) { hist = []; fut = []; } }
     if (k === 'reminders' && v) askPermission();
     render(); scheduleSave();
   });
-  modal('⚙️ الإعدادات', f, 'تمام', false);
+  modal(tx('settingsTitle'), f, tx('ok'), false);
 }
 $('#openSettings').onclick = openSettings;
 if (isElectron && window.api.onQuickKeyFailed) window.api.onQuickKeyFailed(k => toast(`⚠️ الاختصار ${k.replace('CommandOrControl', 'Ctrl')} مستخدم في برنامج تاني — غيّره من الإعدادات`));
@@ -1188,7 +1220,7 @@ function paintSel() {
   doc.querySelectorAll('.row.sel').forEach(r => r.classList.remove('sel'));
   for (const id of selected) doc.querySelector(`.row[data-id="${id}"]`)?.classList.add('sel');
   const n = selected.size;
-  $('#selBar').hidden = !n; if (n) $('#selCount').textContent = `${n} سطر متحدد`;
+  $('#selBar').hidden = !n; if (n) $('#selCount').textContent = tx('selectedN', { n });
 }
 function clearSel() { selected = new Set(); selAnchor = null; selFocus = null; paintSel(); }
 function selOrdered() { return L().filter(l => selected.has(l.id)); }
@@ -1210,7 +1242,7 @@ function selDelete() {
   const n = kill.size;
   note.lines = A.filter(l => !kill.has(l.id)); if (!note.lines.length) note.lines.push(newLine());
   clearSel(); render(); scheduleSave();
-  toast(`🗑️ اتمسح ${n} سطر`, '↩️ رجّعهم', undo);
+  toast(tx('deletedN', { n }), tx('undoOne'), undo);
 }
 function selDone() {
   pushHist(); const list = selOrdered().filter(l => l.level > 0);
@@ -1237,7 +1269,7 @@ window.addEventListener('keydown', e => {
 document.addEventListener('mousedown', e => { if (selected.size && !e.target.closest('.row') && !e.target.closest('#selBar')) clearSel(); });
 $('#selBar').addEventListener('click', e => {
   const a = e.target.closest('[data-sel]')?.dataset.sel; if (!a) return;
-  if (a === 'in') selShift(1); if (a === 'out') selShift(-1); if (a === 'done') selDone(); if (a === 'del') selDelete(); if (a === 'x') clearSel();
+  if (a === 'in') selShift(1); if (a === 'out') selShift(-1); if (a === 'done') selDone(); if (a === 'doneon') { const ids = selOrdered().map(l => l.id); clearSel(); pickDoneDay(ids); } if (a === 'del') selDelete(); if (a === 'x') clearSel();
 });
 
 function insertNewlineAtCaret(t) {
@@ -1254,7 +1286,7 @@ function insertNewlineAtCaret(t) {
 function verNum(v) { return String(v || '').replace(/^v/, '').split('.').map(n => parseInt(n, 10) || 0); }
 function newer(a, b) { const x = verNum(a), y = verNum(b); for (let i = 0; i < 3; i++) { if ((x[i] || 0) > (y[i] || 0)) return true; if ((x[i] || 0) < (y[i] || 0)) return false; } return false; }
 async function checkUpdate(manual) {
-  if (!isElectron) { if (manual) toast('التحديثات بتشتغل في نسخة الويندوز بس'); return; }
+  if (!isElectron) { if (manual) toast(tx('updWinOnly')); return; }
   try {
     const cur = await window.api.version();
     const r = await fetch('https://api.github.com/repos/YahiaMohamad/taskaya/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
@@ -1262,12 +1294,12 @@ async function checkUpdate(manual) {
     const rel = await r.json();
     if (newer(rel.tag_name, cur)) {
       const setup = (rel.assets || []).find(a => /Setup/i.test(a.name));
-      $('#updText').textContent = `🎉 فيه إصدار جديد ${rel.tag_name} (انت على v${cur})`;
+      $('#updText').textContent = tx('newVersion', { v: rel.tag_name, c: cur });
       $('#updGo').onclick = () => window.api.openUrl(setup ? setup.browser_download_url : rel.html_url);
       $('#updNotes').onclick = () => window.api.openUrl(rel.html_url);
       $('#updBar').hidden = false;
-    } else if (manual) toast(`✅ انت على آخر إصدار (v${cur})`);
-  } catch { if (manual) toast('⚠️ مقدرتش أوصل لـ GitHub دلوقتي'); }
+    } else if (manual) toast(tx('upToDate', { c: cur }));
+  } catch { if (manual) toast(tx('noGithub')); }
 }
 $('#updClose').onclick = () => { $('#updBar').hidden = true; };
 
@@ -1299,9 +1331,11 @@ setInterval(() => {
 (async function boot() {
   let raw = null; try { raw = await store.load(); } catch (e) { console.error(e); }
   try { S = raw ? JSON.parse(raw) : null; } catch { S = null; }
-  if (!S || !Array.isArray(S.notes) || !S.notes.length) S = { version: 1, notes: [newNote('شغل')], active: null };
+  if (!S || !Array.isArray(S.notes) || !S.notes.length) S = { version: 1, notes: [newNote(tx('defaultNote'))], active: null };
   for (const n of S.notes) { n.lines ||= [newLine()]; n.done ||= []; if (!n.lines.length) n.lines.push(newLine()); }
   S.settings = { ...DEFAULTS, ...(S.settings || {}) };
+  LANG = S.settings.lang === 'en' ? 'en' : 'ar'; LOC = LANG === 'en' ? 'en-GB' : 'ar-EG-u-nu-latn';
+  applyStaticI18n(); $('#saveState').textContent = tx('saved');
   applySettings();
   if (S.sideClosed || matchMedia('(max-width: 720px)').matches) $('#app').classList.add('side-closed');
   updateToday();
